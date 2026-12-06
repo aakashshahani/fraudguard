@@ -57,7 +57,6 @@ from src.feature_engineering import FEATURES_PARQUET
 
 try:
     import joblib
-
     import wandb
 except Exception:  # pragma: no cover - import guard
     joblib = None

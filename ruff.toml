@@ -4,3 +4,8 @@ target-version = "py312"
 [lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM"]
 ignore = ["E702"]  # one-line `a; b` is the house style for plot boilerplate
+
+[lint.isort]
+# the local wandb/ run directory would otherwise make ruff treat wandb as first-party
+known-third-party = ["wandb"]
+known-first-party = ["src"]
