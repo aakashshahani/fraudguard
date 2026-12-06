@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FraudGuard: where to draw the line on card fraud</title>
+<meta name="description" content="A fraud model on 590,540 real card transactions, built so it can't peek at the future. Move the decision threshold and see who gets blocked and what fraud gets through." />
+<meta property="og:title" content="FraudGuard: where to draw the line on card fraud" />
+<meta property="og:description" content="Move the threshold of a real fraud model and see the trade-off: fraud caught, customers blocked, cost." />
+<meta property="og:image" content="og.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d2433'/%3E%3Crect x='6' y='10' width='20' height='13' rx='2.5' fill='none' stroke='%23e8e2d4' stroke-width='2'/%3E%3Cpath d='M6 15h20' stroke='%23e8e2d4' stroke-width='2'/%3E%3Ccircle cx='23' cy='9' r='4' fill='%23c8402a'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Spectral:wght@500;600;700&family=Work+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header class="bar">
+  <a class="mark" href="#top"><span class="logo" aria-hidden="true"></span>FraudGuard</a>
+  <nav>
+    <a href="#results">Results</a>
+    <a href="#time">Time</a>
+    <a href="#model">The model</a>
+    <a href="https://github.com/aakashshahani/fraudguard">Code</a>
+  </nav>
+</header>
+
+<main id="top">
+  <section class="intro">
+    <h1>Every fraud model has to decide who to stop.</h1>
+    <p class="lede">
+      This one scores each card payment with a probability of fraud. Somewhere a bank has to pick
+      the cut-off: set it low and you catch more fraud but block more real customers; set it high
+      and fraud slips through. Move it yourself. The numbers are the frozen model's real results on
+      <strong data-val-n>88,581</strong> validation transactions it was never trained on.
+    </p>
+  </section>
+
+  <section class="desk" aria-label="Threshold explorer">
+    <div class="controls">
+      <div class="ctl">
+        <label for="thr">Block a payment when the fraud score is at least</label>
+        <output id="thr-out" for="thr">0.078</output>
+        <input id="thr" type="range" min="0" max="399" step="1" />
+      </div>
+      <div class="ctl">
+        <label for="ratio">A missed fraud costs as much as blocking this many good payments</label>
+        <output id="ratio-out" for="ratio">10</output>
+        <input id="ratio" type="range" min="1" max="50" step="1" value="10" />
+      </div>
+      <div class="buttons">
+        <button type="button" id="to-best">Go to the cheapest threshold</button>
+        <button type="button" id="to-chosen">The one I chose (10 to 1)</button>
+      </div>
+    </div>
+
+    <div class="outcome" aria-live="polite">
+      <p class="per">Out of every 10,000 payments</p>
+      <div class="tiles">
+        <div class="tile caught"><span class="n" id="caught">0</span><span class="l">frauds stopped</span></div>
+        <div class="tile missed"><span class="n" id="missed">0</span><span class="l">frauds let through</span></div>
+        <div class="tile blocked"><span class="n" id="blocked">0</span><span class="l">good customers blocked</span></div>
+      </div>
+      <p class="ratios">
+        <span>Catches <strong id="recall">66%</strong> of fraud</span>
+        <span><strong id="precision">39%</strong> of blocks are real fraud</span>
+        <span>Cost <strong id="cost">0.15</strong> per payment</span>
+      </p>
+    </div>
+
+    <figure class="chart cost-chart">
+      <svg id="costchart" role="img" aria-label="Expected cost per payment at each threshold, for the chosen cost ratio"></svg>
+      <figcaption>Expected cost per payment, in units of one wrongly blocked good payment, at every threshold. The dot is where you are; the ring is the cheapest point at your cost ratio.</figcaption>
+    </figure>
+  </section>
+
+  <section class="band" id="results">
+    <div class="copy">
+      <h2>Scored once, on a month it had never seen.</h2>
+      <p>
+        The model was chosen by a rule written down before any model was trained, and the cut-off
+        was picked on validation data. Then the final month was scored exactly once. It ranked
+        fraud with a PR-AUC of <strong data-test-prauc>0.527</strong>, about
+        <strong data-lift>15</strong>× better than guessing at the fraud rate, and a little worse
+        than on validation (<strong data-val-prauc>0.594</strong>), which is the honest direction:
+        the test month is further in the future.
+      </p>
+      <p class="aside">PR-AUC is the area under the precision-recall curve. With 3.5% fraud, the more familiar ROC-AUC looks flattering because there are so many easy legitimate payments.</p>
+    </div>
+    <figure class="chart">
+      <svg id="prauc" role="img" aria-label="PR-AUC on validation and test against a random baseline"></svg>
+      <figcaption>Precision and recall at the chosen cut-off are <span data-test-pr></span> on the test month.</figcaption>
+    </figure>
+  </section>
+
+  <section class="band" id="time">
+    <div class="copy">
+      <h2>Split by time, because fraud happens in time.</h2>
+      <p>
+        Shuffling the data before splitting it would let the model learn from next month to
+        predict this one. Here it trains on the first four months, picks its settings on the fifth,
+        and is tested on the sixth, and a test fails the build if any training timestamp ever
+        lands after a validation one.
+      </p>
+      <p>
+        The same rule runs through the features. A card's history (how many payments it made
+        before, their average amount) is counted only from payments strictly earlier than the one
+        being scored, never from later ones.
+      </p>
+    </div>
+    <figure class="chart">
+      <svg id="timeline" role="img" aria-label="Payments per day and fraud rate across the 183 days, with training, validation and test periods"></svg>
+      <div class="tip" id="ttip"></div>
+      <figcaption>Days are counted from an undisclosed start date, so there are no calendar dates here.</figcaption>
+    </figure>
+  </section>
+
+  <section class="band" id="model">
+    <div class="copy">
+      <h2>What it looks at.</h2>
+      <p>
+        Mostly the payment itself: the anonymized counting features (C1 to C14), the amount, the
+        card type and the email domains. History features carry only
+        <strong data-history>4.9%</strong> of its attributions, so it isn't leaning on "how much do
+        we know about this card" as a shortcut.
+      </p>
+      <p>
+        Before model selection, each feature was tested on its own: how well does it tell
+        training-period payments from later ones (an AUC, where 0.5 means not at all)? Two
+        features drifted past 0.70, so a model could have learned an artifact of the past from
+        them, and they were dropped.
+      </p>
+    </div>
+    <div class="twin">
+      <figure class="chart">
+        <svg id="shap" role="img" aria-label="Share of the model's attributions by feature, top 15"></svg>
+        <figcaption>Share of mean absolute SHAP attribution on 20,000 validation payments.</figcaption>
+      </figure>
+      <figure class="chart">
+        <svg id="adv" role="img" aria-label="How well each feature alone separates training-period from validation-period payments"></svg>
+        <figcaption>Adversarial AUC per feature: 0.5 means the feature looks the same in both periods.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band" id="serving">
+    <div class="copy">
+      <h2>Fast enough for a checkout.</h2>
+      <p>
+        The service rebuilds the model's 438 inputs from a raw payment, using the same encoders as
+        training, and a test checks the result against the offline features column by column. The
+        first version took <strong>64 ms</strong>; building the row in numpy instead of pandas and
+        calling the booster directly brought it to <strong data-p50>2.3 ms</strong>, with
+        identical outputs on 15,000 real payments.
+      </p>
+    </div>
+    <figure class="chart">
+      <svg id="latency" role="img" aria-label="Median and 99th percentile latency, before and after"></svg>
+      <figcaption>One request at a time, through the API, on a laptop.</figcaption>
+    </figure>
+  </section>
+
+  <section class="pipeline">
+    <h2>How it's built</h2>
+    <ol class="steps">
+      <li><h3>Split by time</h3><p>70/15/15 on timestamp quantiles, so one second can't land on both sides.</p></li>
+      <li><h3>Features</h3><p>Encoders fit on training only; missingness as a signal; a reconstructed client id from card, region and account age.</p></li>
+      <li><h3>Causal history</h3><p>Per-client counts and amount statistics from strictly earlier payments only.</p></li>
+      <li><h3>Drop drifting features</h3><p>Adversarial validation removes any feature that alone tells the periods apart.</p></li>
+      <li><h3>Pre-registered selection</h3><p>Logistic regression, random forest, XGBoost, then imbalance handling, judged by rules fixed in advance.</p></li>
+      <li><h3>Cost-based cut-off</h3><p>The threshold that minimizes 10 × missed fraud + wrongly blocked payments on validation; test scored once.</p></li>
+      <li><h3>Monitor and serve</h3><p>SHAP, drift checks on test inputs (never labels), and a FastAPI service proven free of training/serving skew.</p></li>
+    </ol>
+    <p class="links">
+      <a href="https://github.com/aakashshahani/fraudguard">Read the code</a>
+      <a href="https://github.com/aakashshahani/fraudguard/blob/main/docs/phase4_evaluation_protocol.md">The pre-registered protocol</a>
+    </p>
+  </section>
+</main>
+
+<footer>
+  Data: IEEE-CIS Fraud Detection (Vesta Corporation, via Kaggle). Only aggregates are shown here; no transactions. Built by Aakash Shahani.
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
