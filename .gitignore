@@ -61,3 +61,8 @@ Thumbs.db
 # ---- Report figures / regenerated artifacts (keep repo light) ----
 reports/figures/*
 !reports/figures/.gitkeep
+
+# ---- Personal study notes (not published) ----
+docs/STUDY_GUIDE.md
+docs/INTERVIEW_GUIDE.md
+docs/_g*.md

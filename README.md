@@ -7,11 +7,16 @@
 [![CI](https://github.com/aakashshahani/fraudguard/actions/workflows/ci.yml/badge.svg)](https://github.com/aakashshahani/fraudguard/actions/workflows/ci.yml)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-26%20passing-brightgreen.svg)
+
+**[See the trade-off live: fraudguard-ml.vercel.app](https://fraudguard-ml.vercel.app)**. Move the model's decision threshold and the cost of a missed fraud, and see how many frauds are stopped, how many get through and how many good customers are blocked, from the frozen model's real validation scores.
 
 An end-to-end machine learning system that detects fraudulent card transactions on the [IEEE-CIS Fraud Detection](https://www.kaggle.com/c/ieee-fraud-detection) dataset (590,540 transactions, 3.5% fraud). It runs the full lifecycle across seven phases: data preparation, feature engineering, adversarial validation, model selection, threshold tuning, explainability and drift monitoring, and a serving API with CI.
 
 This uses the real IEEE-CIS competition data, not the toy `creditcard.csv`. It requires feature engineering across a transaction/identity join and careful handling of a strong temporal signal, which is where most of the interesting work is.
+
+## In plain English
+
+When you pay by card, the bank has a few milliseconds to decide whether the payment is really you. FraudGuard is the model behind that decision, trained on 590,540 real card payments that a payments company released for a competition. It scores each payment with a probability of fraud, and a cut-off turns that into "allow" or "block". Most of the work is about not fooling yourself: a fraud model can look brilliant in testing by accidentally learning from the future, then fail the day it goes live. Every step here is built and tested so that can't happen, and the final score was measured once, on a month the model had never seen.
 
 Two ideas run through the whole project. The first is leakage discipline: a fraud model that peeks at the future looks great offline and fails in production, so every phase is built to prevent that and is backed by a test that fails loudly if the discipline is ever broken. The second is honest reporting: the evaluation protocol was committed before any model was trained, the test set was scored exactly once, and results are written up as they are, including a hypothesis that turned out wrong.
 
@@ -20,19 +25,23 @@ Two ideas run through the whole project. The first is leakage discipline: a frau
 | Metric | Value |
 |--------|-------|
 | Test PR-AUC (sealed hold-out, scored once) | **0.527** |
-| Published paper XGBoost baseline, for comparison | 0.469 |
+| Guessing at the fraud rate (a random classifier's PR-AUC on test) | 0.035 |
+| Best Phase 4 baseline family, logistic regression (validation) | 0.362 |
 | Validation PR-AUC (used for model selection) | 0.594 |
 | Operating point at the chosen threshold | precision 0.39, recall 0.66 |
 | Features kept after adversarial validation | 438 |
-| Automated guardrail tests, green in CI without the dataset | 26 |
+| Automated guardrail tests, green in CI without the dataset | 29 |
+| Serving latency, one request at a time | p50 2.3 ms, p99 3.4 ms |
 
-PR-AUC (area under the precision-recall curve) is the right primary metric here because at a 3.5% fraud rate, ROC-AUC is inflated by the large legitimate class. The test score holds above a published paper baseline even after taking a real hit from temporal drift, which is discussed below.
+PR-AUC (area under the precision-recall curve) is the right primary metric here because at a 3.5% fraud rate, ROC-AUC is inflated by the large legitimate class. The test score is about 15 times the fraud rate, which is what a model that ranked payments at random would score, even after taking a real hit from temporal drift, which is discussed below. (An earlier version of this table compared against an uncited "published paper baseline" of 0.469; I couldn't trace the number to a source, and a paper using a different split wouldn't be a fair comparison anyway, so it's gone.)
 
 <p align="center">
   <img src="assets/class_imbalance.png" alt="Class imbalance: 3.5% of transactions are fraud" width="68%">
 </p>
 
 ## Try it (no dataset needed)
+
+The [site](https://fraudguard-ml.vercel.app) shows the model's threshold trade-off, the time split, what the model relies on and the drift check, all as aggregates exported by `scripts/export_site_data.py` (the competition data can't be redistributed, so no transactions are published). To run the model itself:
 
 The full pipeline needs the Kaggle dataset, but the serving API ships with the frozen model and a small feature-store snapshot, so it runs standalone in one command:
 
@@ -87,8 +96,11 @@ fraudguard/
     modeling.py                  P4   model bake-off with W&B tracking
     evaluation.py                P5   cost-based threshold, one-time test evaluation
     monitoring.py                P6   SHAP, drift monitoring (PSI, adversarial AUC)
-    serving/                     P7   feature_store, assemble, FastAPI api
-  scripts/                       build_serving_artifacts, benchmark_latency
+    artifacts.py                      paths to every committed artifact (no ML imports)
+    serving/                     P7   feature_store, assemble (reference + fast path), FastAPI api
+  scripts/                       build_serving_artifacts, benchmark_latency,
+                                 check_fast_assembler, export_site_data
+  site/                          the static site (aggregates only)
   tests/                         guardrail tests for every phase, run in CI on fixtures
   Dockerfile, .github/workflows/ci.yml, LICENSE (MIT)
   requirements.txt, requirements-serving.txt
@@ -152,6 +164,8 @@ The FastAPI `/predict` service rebuilds the feature vector at request time using
 
 The load-bearing test feeds ten real transactions through the live pipeline and asserts that the assembled feature vector matches the offline `features.parquet` vector column for column across all 438 features. This is the direct catch for training-serving skew, where the online and offline feature computations quietly diverge. It runs in CI on committed fixtures with no dataset required.
 
+There are two assemblers. `FeatureAssembler` mirrors Phase 2's pandas code line for line, so it is the one the skew test checks against the offline features. `FastAssembler` builds the same vector straight into a numpy row and is what the API uses; a test requires the two to agree bit for bit on the fixtures and on awkward variants of them, and `scripts/check_fast_assembler.py` found zero mismatches over 15,000 real transactions. The model is served from XGBoost's own JSON format with one thread, which scores exactly like the pickled Phase 4 pipeline (tested) but needs no pickle and no scikit-learn, so the serving image ships without the training stack.
+
 ## Running it
 
 The dataset is not redistributable, so you download it from Kaggle (see "Getting the data"). Once it is in place:
@@ -169,6 +183,9 @@ python -m src.modeling              # P4   model bake-off (W&B offline)
 python -m src.evaluation            # P5   threshold and final test evaluation
 python -m src.monitoring            # P6   SHAP and drift
 pytest -q                           # all guardrail tests
+python scripts/check_fast_assembler.py   # fast vs reference assembler on 15,000 real rows
+python scripts/benchmark_latency.py      # serving latency
+python scripts/export_site_data.py       # aggregates for the site
 ```
 
 ### Serving API
@@ -201,7 +218,9 @@ You need `train_transaction.csv` and `train_identity.csv`. Credentials and data 
 
 ## Serving latency
 
-Measured one request at a time, which is the number that matters for a checkout budget, p50 is 66 ms and p99 is 80 ms (`scripts/benchmark_latency.py`), inside a typical 50 to 100 ms real-time budget. The first measurement was p50 343 ms and p99 449 ms, almost all of it the pandas per-row assembly (about 210 ms): pandas has high fixed overhead on a single 433-column row because it is built for batch work. The fix was the one written up in `docs/phase7_results.md`: type every raw field in one vectorized pass, encode categoricals with direct dict lookups, and build the frame once, keyed exactly as training was (the skew test still matches the offline features column for column). A high-concurrency in-process benchmark would only measure Python GIL contention, so throughput is scaled instead with more uvicorn workers and replicas.
+Measured one request at a time through the API, which is the number that matters for a checkout budget: **p50 2.3 ms, p99 3.4 ms**, about 430 requests a second on one worker (`scripts/benchmark_latency.py`). Building the feature row takes about 0.5 ms and scoring it about 0.35 ms.
+
+It took two rounds. The first version measured p50 343 ms, almost all of it pandas assembling a single 433-column row; vectorizing the typing and encoding brought it to about 64 ms (`docs/phase7_results.md`). The benchmark's breakdown then showed the rest split evenly: 34 ms of pandas overhead and 28 ms in the model. The model's 28 ms was the pickled pipeline's `XGBClassifier` running `predict_proba` on one row with `n_jobs=-1`, spinning up a thread pool for a single prediction. The fix was the fast assembler and the native booster with one thread, both proven to give identical outputs. A high-concurrency in-process benchmark would only measure Python GIL contention, so throughput is scaled instead with more uvicorn workers and replicas.
 
 ## Scaling and next steps
 
@@ -210,6 +229,18 @@ The in-memory feature store loads the whole dataset at startup and holds the lat
 On retraining cadence, this is not hypothetical. The measured 0.067 PR-AUC decline into a roughly one-month future test window, together with a validation-vs-test adversarial AUC near 1.0, argues for frequent retraining (weekly to monthly) plus trigger-based retraining when the drift monitor crosses an alert threshold, with a shadow-evaluation gate before any new model is promoted.
 
 Planned next: a real-time feature store, a dead-letter path for malformed requests, and an automated retraining trigger wired to the Phase 6 drift monitor.
+
+## Testing and CI
+
+29 tests run in CI without the dataset: the temporal split can't leak (and a shuffled split is proven to fail the check), encoders are fit on training only, history features never see the current or a later row, the adversarial-validation manifest is frozen, Phase 4 never reads test rows, the drift monitor never touches labels, the serving vector matches the offline features, the fast assembler matches the reference, the served booster matches the pickled pipeline, serving imports none of the training modules, and the API rejects malformed requests with a 422. CI also runs ruff, audits both requirement files with pip-audit, and builds the serving image, scores a payment through it and checks scikit-learn isn't installed. Everything is pinned to the versions that produced the committed results.
+
+## Things that went wrong
+
+- **The API was slow for a silly reason.** After the first round of fixes it still took 64 ms a request, and half of that was the model: the pipeline asked XGBoost for all CPU threads to score one row. Loading the booster natively with one thread took the model to 0.35 ms.
+- **The serving image carried the whole training stack.** The model was saved as a pickled imbalanced-learn pipeline (holding a single XGBoost step), so serving needed scikit-learn and imbalanced-learn just to unpickle it, and unpickling a file is a code-execution risk if the file is ever tampered with. Serving now loads XGBoost's JSON format.
+- **A comparison I couldn't source.** The results table compared against a "published paper XGBoost baseline" of 0.469 with no citation in the repo. Replaced by baselines this project measured itself.
+- **Lint passed locally and failed in CI.** A local `wandb/` run directory made ruff treat `wandb` as first-party and sort imports differently. The config now says what it is.
+- **CI checked very little.** It linted syntax errors only and installed unpinned packages, so the tested environment could drift from the one that produced the results. Fixed, with an audit and an image smoke test added.
 
 ## Beyond credit-card fraud
 
