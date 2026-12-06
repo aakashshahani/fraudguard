@@ -3,9 +3,10 @@ FraudGuard — Phase 7 Part B core: raw transaction -> model feature vector.
 
 This is where training/serving skew would live, so it reuses Phase 2/2.5's EXACT
 artifacts and rules (persisted encoders keyed the same way as apply_frequency /
-apply_label, the same missingness/sentinel logic, the same uid construction) and assembles the vector in ``feature_manifest.json``'s exact column
-order. The Part C consistency test asserts this reproduces the offline
-``features.parquet`` vector column-for-column.
+apply_label, the same missingness/sentinel logic, the same uid construction) and
+assembles the vector in ``feature_manifest.json``'s exact column order. The Part C
+consistency test asserts this reproduces the offline ``features.parquet`` vector
+column-for-column.
 
 Order of operations mirrors Phase 2 precisely:
   1. missingness signals (has_identity, v_missing_count) from RAW values,
@@ -23,12 +24,12 @@ import re
 import numpy as np
 import pandas as pd
 
+from src.artifacts import MODELS_DIR, manifest_features
 from src.feature_engineering import (
     MISSING_TOKEN,
     UNKNOWN_LABEL,
     V_FILL_SENTINEL,
 )
-from src.modeling import MODELS_DIR, manifest_features
 from src.serving.feature_store import FeatureStore
 from src.uid_features import build_uid
 
@@ -51,7 +52,7 @@ class FeatureAssembler:
         self._v_cols = [c for c in raw_schema if _V_RE.fullmatch(c)]
 
     @classmethod
-    def load(cls, store: FeatureStore) -> "FeatureAssembler":
+    def load(cls, store: FeatureStore) -> FeatureAssembler:
         return cls(
             encoders=json.loads(ENCODERS_JSON.read_text()),
             raw_schema=json.loads(RAW_SCHEMA_JSON.read_text()),
@@ -71,9 +72,9 @@ class FeatureAssembler:
                              errors="coerce").astype("float64").to_numpy()
 
         columns: dict[str, object] = {}
-        for c, v in zip(str_cols, strs):
+        for c, v in zip(str_cols, strs, strict=True):
             columns[c] = pd.array([v], dtype="string")
-        for c, x in zip(num_cols, nums):
+        for c, x in zip(num_cols, nums, strict=True):
             dt = np.dtype(self.raw_schema[c])
             if dt.kind in "iu":
                 info = np.iinfo(dt)
@@ -142,3 +143,101 @@ class FeatureAssembler:
         day = (df["TransactionDT"] // 86_400).astype("int32")
         d1_norm = (df["D1"] - day).astype("float32")
         return build_uid(df["card1"], df["addr1"], d1_norm).iloc[0]
+
+
+# --------------------------------------------------------------------------- #
+# Fast path: the same features as assemble(), built straight into a numpy row.
+#
+# assemble() is the reference: it mirrors Phase 2's pandas code line for line, which
+# is what makes the skew test meaningful, but a one-row, 433-column DataFrame costs
+# ~30 ms of pandas overhead per request. FastAssembler computes each manifest column
+# directly with the same typing, keys and sentinels, and tests/test_temporal_split.py
+# checks the two produce identical vectors (scripts/check_fast_assembler.py does the
+# same over thousands of real transactions when the dataset is present).
+# --------------------------------------------------------------------------- #
+import math  # noqa: E402
+
+_ENGINEERED = ("has_identity", "v_missing_count", "TransactionAmt_log1p", "uid_prior_count",
+               "uid_amt_expanding_mean", "uid_amt_expanding_std", "card1_prior_count")
+
+
+def _int_str(x) -> str:
+    """uid_features._as_int_str for one value: round half to even, NaN -> token."""
+    return MISSING_TOKEN if math.isnan(x) else str(int(np.round(x)))
+
+
+class FastAssembler:
+    def __init__(self, ref: FeatureAssembler):
+        self.store = ref.store
+        self.freq, self.label = ref.freq, ref.label
+        schema = ref.raw_schema
+        self._str = {c for c, dt in schema.items() if dt in ("str", "string", "object")}
+        self._dtype = {c: np.dtype(dt) for c, dt in schema.items() if c not in self._str}
+        self._id_cols, self._v_cols = ref._id_cols, ref._v_cols
+        self.manifest = ref.manifest
+        v = set(self._v_cols)
+        self._plan = [
+            ("eng" if c in _ENGINEERED else "freq" if c in self.freq else
+             "label" if c in self.label else "v" if c in v else "raw", c)
+            for c in self.manifest
+        ]
+        self._needed = sorted({c for k, c in self._plan if k != "eng"}
+                              | set(self._id_cols) | v
+                              | {"TransactionDT", "TransactionAmt", "card1", "addr1", "D1"})
+
+    def _typed(self, c: str, x):
+        """One raw field typed exactly as _raw_frame types it (None = missing string)."""
+        if c in self._str:
+            if x is None or (isinstance(x, float) and math.isnan(x)):
+                return None
+            return str(x)
+        try:
+            f = float(x)
+        except (TypeError, ValueError):
+            f = math.nan
+        dt = self._dtype[c]
+        if dt.kind in "iu":
+            info = np.iinfo(dt)
+            if math.isnan(f) or not (info.min <= f <= info.max):
+                return np.float64(f)          # never narrow an out-of-range id
+            return dt.type(int(f))            # numpy truncates toward zero too
+        return dt.type(f)
+
+    @staticmethod
+    def _missing(v) -> bool:
+        return v is None or (not isinstance(v, str) and math.isnan(v))
+
+    def _key(self, v) -> str:
+        """_as_cat for one value: the string pandas' astype("string") produces."""
+        return MISSING_TOKEN if self._missing(v) else (v if isinstance(v, str) else str(v))
+
+    def vector(self, raw: dict) -> tuple[np.ndarray, str]:
+        t = {c: self._typed(c, raw.get(c)) for c in self._needed}
+
+        day = np.int32(np.floor_divide(t["TransactionDT"], 86_400))
+        d1_norm = np.float32(np.float64(t["D1"]) - day)
+        uid = f"{_int_str(t['card1'])}_{_int_str(t['addr1'])}_{_int_str(d1_norm)}"
+        ustate = self.store.lookup_uid(uid)
+        eng = {
+            "has_identity": float(any(not self._missing(t[c]) for c in self._id_cols)),
+            "v_missing_count": float(sum(math.isnan(t[c]) for c in self._v_cols)),
+            "TransactionAmt_log1p": np.log1p(t["TransactionAmt"]),
+            "uid_prior_count": ustate["uid_prior_count"],
+            "uid_amt_expanding_mean": np.float32(ustate["uid_amt_expanding_mean"]),
+            "uid_amt_expanding_std": np.float32(ustate["uid_amt_expanding_std"]),
+            "card1_prior_count": self.store.lookup_card1(t["card1"]),
+        }
+
+        out = np.empty(len(self._plan), dtype=np.float32)
+        for i, (kind, c) in enumerate(self._plan):
+            if kind == "raw":
+                out[i] = t[c]
+            elif kind == "v":
+                out[i] = V_FILL_SENTINEL if math.isnan(t[c]) else t[c]
+            elif kind == "freq":
+                out[i] = self.freq[c].get(self._key(t[c]), 0)
+            elif kind == "label":
+                out[i] = self.label[c].get(self._key(t[c]), UNKNOWN_LABEL)
+            else:
+                out[i] = eng[c]
+        return out, uid

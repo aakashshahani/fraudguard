@@ -59,24 +59,38 @@ async def _end_to_end(payloads) -> tuple[list[float], float]:
 
 
 def _component_breakdown(payloads) -> dict:
+    """Where the time goes in the serving path (fast assembler + booster), and what the
+    reference pandas assembler + pickled pipeline cost on the same requests."""
     import joblib
-    from src.modeling import WINNER_ARTIFACT
-    from src.serving.assemble import FeatureAssembler
+
+    from src.artifacts import WINNER_ARTIFACT
+    from src.serving.api import load_booster
+    from src.serving.assemble import FastAssembler, FeatureAssembler
     from src.serving.feature_store import FeatureStore
 
     store = FeatureStore.from_snapshot(ROOT / "tests" / "fixtures" / "feature_store_snapshot.json")
-    asm = FeatureAssembler.load(store)
-    model = joblib.load(WINNER_ARTIFACT)
-    for _ in range(20):
-        model.predict_proba(asm.assemble(payloads[0]))
-    a, p = [], []
-    for i in range(200):
-        raw = payloads[i % len(payloads)]
-        t0 = time.perf_counter(); v = asm.assemble(raw); t1 = time.perf_counter()
-        model.predict_proba(v); t2 = time.perf_counter()
-        a.append((t1 - t0) * 1000); p.append((t2 - t1) * 1000)
-    return {"assemble_p50_ms": _pctile(a, 0.5), "assemble_p99_ms": _pctile(a, 0.99),
-            "model_p50_ms": _pctile(p, 0.5), "model_p99_ms": _pctile(p, 0.99)}
+    ref = FeatureAssembler.load(store)
+    fast = FastAssembler(ref)
+    booster = load_booster()
+    pipeline = joblib.load(WINNER_ARTIFACT)
+
+    def timed(assemble, score, n):
+        for _ in range(20):
+            score(assemble(payloads[0]))
+        a, p = [], []
+        for i in range(n):
+            raw = payloads[i % len(payloads)]
+            t0 = time.perf_counter(); v = assemble(raw); t1 = time.perf_counter()
+            score(v); t2 = time.perf_counter()
+            a.append((t1 - t0) * 1000); p.append((t2 - t1) * 1000)
+        return a, p
+
+    fa, fp = timed(lambda r: fast.vector(r)[0][None, :], booster.inplace_predict, 2000)
+    ra, rp = timed(ref.assemble, pipeline.predict_proba, 200)
+    return {"assemble_p50_ms": _pctile(fa, 0.5), "assemble_p99_ms": _pctile(fa, 0.99),
+            "model_p50_ms": _pctile(fp, 0.5), "model_p99_ms": _pctile(fp, 0.99),
+            "reference_assemble_p50_ms": _pctile(ra, 0.5),
+            "reference_pipeline_p50_ms": _pctile(rp, 0.5)}
 
 
 def main() -> None:

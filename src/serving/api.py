@@ -7,6 +7,11 @@ feature store, applies Phase 2's persisted encoders + missingness/sentinel logic
 assembles the feature vector in the manifest's exact order, and scores it with
 Phase 5's frozen model + threshold. Nothing is retrained or re-tuned.
 
+The vector is built by FastAssembler (numpy, ~0.4 ms) rather than the reference
+pandas FeatureAssembler (~30 ms); tests require the two to agree exactly. The model is
+the Phase 4 booster loaded from XGBoost's own JSON format with one thread: no pickle,
+no scikit-learn in the image, and the same probabilities as the joblib pipeline.
+
 Unknown card1/uid (no history) fall back to the Phase 2.5 insufficient-history
 sentinel via the feature store — never a crash, never a silent zero.
 
@@ -23,15 +28,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-import joblib
+import xgboost as xgb
 from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.artifacts import PHASE5_THRESHOLD_JSON, WINNER_BOOSTER_JSON
 from src.data_prep import MERGED_PARQUET
-from src.evaluation import PHASE5_THRESHOLD_JSON
 from src.feature_engineering import FEATURES_PARQUET
-from src.modeling import WINNER_ARTIFACT
-from src.serving.assemble import FeatureAssembler
+from src.serving.assemble import FastAssembler, FeatureAssembler
 from src.serving.feature_store import FeatureStore
 
 FIXTURE_SNAPSHOT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "feature_store_snapshot.json"
@@ -51,12 +55,19 @@ def _build_store() -> FeatureStore:
     return FeatureStore.from_snapshot(FIXTURE_SNAPSHOT)
 
 
+def load_booster() -> xgb.Booster:
+    booster = xgb.Booster(model_file=str(WINNER_BOOSTER_JSON))
+    # one row per request: a thread pool costs far more than it saves
+    booster.set_param({"nthread": 1})
+    return booster
+
+
 def build_state() -> dict:
     store = _build_store()
     return {
-        "model": joblib.load(WINNER_ARTIFACT),
+        "model": load_booster(),
         "threshold": float(json.loads(PHASE5_THRESHOLD_JSON.read_text())["threshold"]),
-        "assembler": FeatureAssembler.load(store),
+        "assembler": FastAssembler(FeatureAssembler.load(store)),
         "store": store,
     }
 
@@ -102,9 +113,9 @@ def predict(transaction: Transaction) -> PredictResponse:
     # Missing TransactionDT/TransactionAmt/card1 used to crash feature assembly
     # with a 500; the model above turns that into a clear 422.
     raw = transaction.model_dump()
-    asm: FeatureAssembler = STATE["assembler"]
-    vector, uid = asm.assemble_with_uid(raw)
-    prob = float(STATE["model"].predict_proba(vector)[:, 1][0])
+    asm: FastAssembler = STATE["assembler"]
+    vector, uid = asm.vector(raw)
+    prob = float(STATE["model"].inplace_predict(vector[None, :])[0])
     thr = STATE["threshold"]
     return PredictResponse(
         fraud_probability=prob,

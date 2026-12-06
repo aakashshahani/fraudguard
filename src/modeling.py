@@ -52,20 +52,26 @@ from sklearn.metrics import (
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
 
-from src.data_prep import PROCESSED_DIR, PROJECT_ROOT
+from src.data_prep import PROJECT_ROOT
 from src.feature_engineering import FEATURES_PARQUET
 
 try:
     import joblib
+
     import wandb
 except Exception:  # pragma: no cover - import guard
     joblib = None
     wandb = None
 
-MANIFEST_JSON = PROCESSED_DIR / "feature_manifest.json"
-MODELS_DIR = PROJECT_ROOT / "models"
-WINNER_ARTIFACT = MODELS_DIR / "phase4_winner.joblib"
-WINNER_META = MODELS_DIR / "phase4_winner.json"
+from src.artifacts import (  # noqa: E402  (re-exported: older code imports them from here)
+    MANIFEST_JSON,
+    MODELS_DIR,
+    WINNER_ARTIFACT,
+    WINNER_BOOSTER_JSON,
+    WINNER_META,
+    manifest_features,
+)
+
 RESULTS_DOC = PROJECT_ROOT / "docs" / "phase4_results.md"
 
 TARGET = "isFraud"
@@ -103,10 +109,6 @@ def git_hash() -> str:
 
 def manifest_hash() -> str:
     return hashlib.sha256(MANIFEST_JSON.read_bytes()).hexdigest()[:16]
-
-
-def manifest_features() -> list[str]:
-    return list(json.loads(MANIFEST_JSON.read_text())["allowed_features"])
 
 
 # --------------------------------------------------------------------------- #
@@ -326,6 +328,10 @@ def run() -> dict:
     winner_model.fit(X_tr, y_tr)
     if joblib is not None:
         joblib.dump(winner_model, WINNER_ARTIFACT)
+    if winner_family == "xgboost":
+        # Serving loads the booster in XGBoost's own format: no pickle, no
+        # scikit-learn or imbalanced-learn in the image, identical predictions.
+        winner_model.named_steps["clf"].get_booster().save_model(WINNER_BOOSTER_JSON)
     WINNER_META.write_text(json.dumps({
         "family": winner_family, "condition": winner_cond, "seed": PRIMARY_SEED,
         "manifest_hash": manifest_hash(), "git_hash": git_hash(),

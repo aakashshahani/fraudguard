@@ -19,6 +19,7 @@ models/*
 !models/phase5_threshold.json
 !models/phase2_encoders.json
 !models/serving_raw_schema.json
+!models/phase4_winner_xgb.json
 wandb/
 
 # ---- Kaggle credentials (never commit secrets) ----

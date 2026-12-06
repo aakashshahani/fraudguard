@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir -r requirements-serving.txt
 
 # Application code + the small committed artifacts the service needs at runtime.
 COPY src/ src/
-COPY models/phase4_winner.joblib models/phase5_threshold.json \
+COPY models/phase4_winner_xgb.json models/phase5_threshold.json \
      models/phase2_encoders.json models/serving_raw_schema.json models/
 COPY data/processed/feature_manifest.json data/processed/feature_manifest.json
 COPY tests/fixtures/feature_store_snapshot.json tests/fixtures/feature_store_snapshot.json

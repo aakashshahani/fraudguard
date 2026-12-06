@@ -26,18 +26,16 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import average_precision_score
 
+from src.artifacts import PHASE5_THRESHOLD_JSON
 from src.data_prep import PROCESSED_DIR, PROJECT_ROOT
 from src.feature_engineering import FEATURES_PARQUET
 from src.modeling import (
-    MODELS_DIR,
     TARGET,
     WINNER_ARTIFACT,
     build_model,
     load_Xy,
     manifest_features,
 )
-
-PHASE5_THRESHOLD_JSON = MODELS_DIR / "phase5_threshold.json"
 
 try:
     import joblib

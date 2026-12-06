@@ -29,11 +29,8 @@ from src.data_prep import (
 def _synthetic(n: int = 10_000, ties: bool = False) -> pd.DataFrame:
     """A frame that mimics the columns temporal_split depends on."""
     rng = np.random.default_rng(42)
-    if ties:
-        # Many repeated timestamps to prove ties never straddle a boundary.
-        dt = np.repeat(np.arange(n // 10), 10)
-    else:
-        dt = np.arange(n)
+    # Many repeated timestamps (ties) to prove they never straddle a boundary.
+    dt = np.repeat(np.arange(n // 10), 10) if ties else np.arange(n)
     # Shuffle the row order on the way in — the split must not rely on it.
     order = rng.permutation(len(dt))
     return pd.DataFrame(
@@ -145,12 +142,12 @@ def test_expanding_prior_count_matches_hand_calc_and_ignores_future():
     expected = {1: 0, 2: 1, 3: 0, 4: 2, 5: 1}
 
     got = df.assign(pc=expanding_prior_count(df, "card1"))
-    assert dict(zip(got["TransactionID"], got["pc"])) == expected
+    assert dict(zip(got["TransactionID"], got["pc"], strict=True)) == expected
 
     # Shuffle the rows; per-TransactionID answers must be identical.
     shuffled = df.sample(frac=1.0, random_state=7).reset_index(drop=True)
     got_s = shuffled.assign(pc=expanding_prior_count(shuffled, "card1"))
-    assert dict(zip(got_s["TransactionID"], got_s["pc"])) == expected
+    assert dict(zip(got_s["TransactionID"], got_s["pc"], strict=True)) == expected
 
 
 def test_expanding_prior_count_excludes_tied_timestamps():
@@ -168,7 +165,7 @@ def test_expanding_prior_count_excludes_tied_timestamps():
     # id1 @10 -> 0 ; id2 @10 -> 0 (tie, does not see id1) ; id3 @20 -> 2
     expected = {1: 0, 2: 0, 3: 2}
     got = df.assign(pc=expanding_prior_count(df, "card1"))
-    assert dict(zip(got["TransactionID"], got["pc"])) == expected
+    assert dict(zip(got["TransactionID"], got["pc"], strict=True)) == expected
 
 
 def _split_frame():
@@ -459,7 +456,7 @@ def test_cost_sweep_finds_the_true_minimum_cost_threshold():
 
 import hashlib  # noqa: E402
 
-from src.modeling import MANIFEST_JSON, WINNER_ARTIFACT  # noqa: E402
+from src.modeling import MANIFEST_JSON, WINNER_ARTIFACT, WINNER_BOOSTER_JSON  # noqa: E402
 
 
 def test_drift_monitoring_never_references_isfraud_label():
@@ -546,7 +543,7 @@ def test_serving_assembly_matches_offline_features_no_skew():
 
 
 @pytest.mark.skipif(
-    not (_FIX / "serving_fixture.json").exists() or not WINNER_ARTIFACT.exists(),
+    not (_FIX / "serving_fixture.json").exists() or not WINNER_BOOSTER_JSON.exists(),
     reason="serving fixtures / model artifact not built",
 )
 def test_predict_endpoint_scores_and_handles_unknown_history():
@@ -599,7 +596,7 @@ def test_out_of_range_card_is_unknown_not_wrapped_onto_another_card():
 
 
 @pytest.mark.skipif(
-    not (_FIX / "serving_fixture.json").exists() or not WINNER_ARTIFACT.exists(),
+    not (_FIX / "serving_fixture.json").exists() or not WINNER_BOOSTER_JSON.exists(),
     reason="serving fixtures / model artifact not built",
 )
 def test_predict_rejects_missing_required_fields_with_422_not_500():
@@ -643,3 +640,81 @@ def test_feature_store_state_counts_the_latest_transaction_for_new_requests():
     assert b["uid_prior_count"] == 1 and b["uid_amt_expanding_mean"] == pytest.approx(5.0)
     assert b["uid_amt_expanding_std"] == UID_SENTINEL
     assert store.lookup_card1(1) == 2 and store.lookup_card1(2) == 1
+
+
+# =========================================================================== #
+# Serving fast path: identical to the reference assembler and the frozen pipeline
+# =========================================================================== #
+
+def _fixture_variants():
+    fixtures = json.loads((_FIX / "serving_fixture.json").read_text())
+    out = []
+    for fx in fixtures:
+        raw = fx["raw"]
+        out.append(raw)
+        odd = dict(raw, card1=999999, addr1="not a number")
+        odd.pop("D1", None)
+        out.append(odd)
+        out.append(dict(raw, V1="x", P_emaildomain=12345, TransactionAmt="12.5"))
+    return out
+
+
+@pytest.mark.skipif(not (_FIX / "serving_fixture.json").exists(),
+                    reason="serving fixtures not built")
+def test_fast_assembler_matches_the_reference_exactly():
+    """The API builds vectors with FastAssembler; the skew test above checks the
+    reference FeatureAssembler against the offline features. Together they hold only
+    if the two assemblers agree bit for bit, including on awkward inputs."""
+    from src.serving.assemble import FastAssembler, FeatureAssembler
+    from src.serving.feature_store import FeatureStore
+
+    store = FeatureStore.from_snapshot(_FIX / "feature_store_snapshot.json")
+    ref = FeatureAssembler.load(store)
+    fast = FastAssembler(ref)
+    for raw in _fixture_variants():
+        want, uid_want = ref.assemble_with_uid(raw)
+        got, uid_got = fast.vector(raw)
+        assert uid_got == uid_want
+        assert np.array_equal(want.to_numpy(dtype=np.float32)[0], got, equal_nan=True)
+
+
+@pytest.mark.skipif(
+    not (_FIX / "serving_fixture.json").exists() or not WINNER_ARTIFACT.exists()
+    or not WINNER_BOOSTER_JSON.exists(),
+    reason="serving fixtures / model artifacts not built",
+)
+def test_served_booster_scores_exactly_like_the_frozen_pipeline():
+    """Serving loads the booster from XGBoost's JSON instead of unpickling the Phase 4
+    pipeline. The probabilities must be the same numbers."""
+    import joblib
+
+    from src.serving.api import load_booster
+    from src.serving.assemble import FastAssembler, FeatureAssembler
+    from src.serving.feature_store import FeatureStore
+
+    store = FeatureStore.from_snapshot(_FIX / "feature_store_snapshot.json")
+    ref = FeatureAssembler.load(store)
+    fast = FastAssembler(ref)
+    pipeline = joblib.load(WINNER_ARTIFACT)
+    booster = load_booster()
+    for raw in _fixture_variants():
+        want = pipeline.predict_proba(ref.assemble(raw))[:, 1][0]
+        got = booster.inplace_predict(fast.vector(raw)[0][None, :])[0]
+        assert float(got) == float(want)
+
+
+def test_serving_imports_no_training_stack():
+    """Serving never imports the training modules, so the image can ship without
+    scikit-learn and imbalanced-learn (xgboost imports scikit-learn on its own only
+    when it happens to be installed, so that one isn't checked here; the CI image
+    build is the check that it isn't needed)."""
+    import subprocess
+    import sys
+
+    banned = ("src.modeling", "src.evaluation", "src.monitoring", "imblearn", "shap", "wandb")
+    code = ("import sys, src.serving.api; "
+            f"bad = [m for m in {banned!r} if m in sys.modules]; "
+            "print(bad); sys.exit(1 if bad else 0)")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                       cwd=Path(__file__).resolve().parents[1])
+    assert r.returncode == 0, r.stdout + r.stderr
