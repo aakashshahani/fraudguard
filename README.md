@@ -18,7 +18,7 @@ This uses the real IEEE-CIS competition data, not the toy `creditcard.csv`. It r
 
 When you pay by card, the bank has a few milliseconds to decide whether the payment is really you. FraudGuard is the model behind that decision, trained on 590,540 real card payments that a payments company released for a competition. It scores each payment with a probability of fraud, and a cut-off turns that into "allow" or "block". Most of the work is about not fooling yourself: a fraud model can look brilliant in testing by accidentally learning from the future, then fail the day it goes live. Every step here is built and tested so that can't happen, and the final score was measured once, on a month the model had never seen.
 
-Two ideas run through the whole project. The first is leakage discipline: a fraud model that peeks at the future looks great offline and fails in production, so every phase is built to prevent that and is backed by a test that fails loudly if the discipline is ever broken. The second is honest reporting: the evaluation protocol was committed before any model was trained, the test set was scored exactly once, and results are written up as they are, including a hypothesis that turned out wrong.
+Two ideas run through the whole project. The first is leakage discipline: a fraud model that peeks at the future looks great offline and fails in production, so every phase is built to prevent that and is backed by a test that fails loudly if the discipline is ever broken. The second: the evaluation protocol was committed before any model was trained, the test set was scored exactly once, and results are written up as they are, including a hypothesis that turned out wrong.
 
 ## Results
 
@@ -112,7 +112,7 @@ fraudguard/
 
 Fraud is a time-ordered problem, so training on later data to predict earlier data leaks information that will not exist at inference time. The split is strictly chronological (70/15/15) and cuts on `TransactionDT` quantiles rather than row position, so a single timestamp cannot land on both sides of a boundary. A test asserts `max(train) < min(val) < min(test)` and there is a companion test proving that a shuffled split would fail that assertion, so the guardrail can actually catch a regression.
 
-One honest detail carried through the whole project: `TransactionDT` is a time delta in seconds from a reference datetime that the competition deliberately does not disclose. The split is therefore reported in relative days, which is exact. Any calendar date shown in a figure is labeled as an assumed convention, not a real date.
+One detail affects the whole project: `TransactionDT` is a time delta in seconds from a reference datetime that the competition deliberately does not disclose. The split is therefore reported in relative days, which is exact. Any calendar date shown in a figure is labeled as an assumed convention, not a real date.
 
 ### P2. Feature engineering
 
@@ -132,7 +132,7 @@ There is a deliberate distinction between these two rules that looks contradicto
 
 A classifier is trained to tell training rows from validation rows. A feature that individually separates them past an AUC of 0.70 (a convention from top solutions to this competition) is drifting hard enough that a model could latch onto a training-only artifact, so it is dropped. The survivors are frozen into `feature_manifest.json`, which every later phase loads verbatim with no ad hoc selection.
 
-Two honest points sit in the results. First, `TransactionDay` is a coarse copy of the time index and is excluded as a candidate up front, for the same reason `TransactionDT` is, rather than being "discovered" as drift. Second, only two features flag as high drift, but dropping them barely moves the combined adversarial AUC (from 1.0000 to 0.9995). That means the separability comes from many features acting together, not one or two bad actors, which is the known blind spot of a per-feature method. The correct reading is that adversarial validation removes the individually worst offenders, and the remaining separability is an expected property of using history features on a temporal split. "Only two flagged" is not a clean bill of health, and the writeup says so.
+Two points about the results. First, `TransactionDay` is a coarse copy of the time index and is excluded as a candidate up front, for the same reason `TransactionDT` is, rather than being "discovered" as drift. Second, only two features flag as high drift, but dropping them barely moves the combined adversarial AUC (from 1.0000 to 0.9995). That means the separability comes from many features acting together, not one or two bad actors, which is the known blind spot of a per-feature method. The correct reading is that adversarial validation removes the individually worst offenders, and the remaining separability is an expected property of using history features on a temporal split. "Only two flagged" is not a clean bill of health, and the writeup says so.
 
 ### P4. Model selection
 
