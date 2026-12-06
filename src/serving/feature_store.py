@@ -47,7 +47,7 @@ class FeatureStore:
 
     # ---- constructors ---------------------------------------------------- #
     @classmethod
-    def from_parquet(cls, features_parquet: Path, merged_parquet: Path) -> "FeatureStore":
+    def from_parquet(cls, features_parquet: Path, merged_parquet: Path) -> FeatureStore:
         """Production build over the full engineered dataset."""
         feats = pd.read_parquet(features_parquet, columns=["TransactionID", "D1_normalized"])
         raw = pd.read_parquet(merged_parquet,
@@ -57,7 +57,7 @@ class FeatureStore:
         return cls._build(df)
 
     @classmethod
-    def _build(cls, df: pd.DataFrame) -> "FeatureStore":
+    def _build(cls, df: pd.DataFrame) -> FeatureStore:
         """State for a transaction after the end of ``df``: every row is strictly
         earlier, so priors = the key's full history. (Copying the last row's
         stored features would be off by one — those exclude that row itself — so
@@ -79,7 +79,7 @@ class FeatureStore:
         return cls(uid_state, card1_state)
 
     @classmethod
-    def from_snapshot(cls, path: Path) -> "FeatureStore":
+    def from_snapshot(cls, path: Path) -> FeatureStore:
         snap = json.loads(Path(path).read_text())
         return cls(snap["uid_state"], snap["card1_state"])
 

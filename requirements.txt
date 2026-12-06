@@ -1,16 +1,21 @@
-pandas
-pyarrow
-matplotlib
-seaborn
-pytest
-kaggle
-# Pinned: the committed model is a pickle — these must match to unpickle it in CI.
+# Training, analysis and tests. Pinned so a fresh clone reproduces the committed model
+# and CI tests what was run.
+numpy==2.4.6
+pandas==3.0.3
+pyarrow==24.0.0
+scipy==1.18.0
+matplotlib==3.11.0
+seaborn==0.13.2
+# the committed Phase 4 pipeline is a pickle: these must match to unpickle it
 xgboost==3.3.0
 scikit-learn==1.9.0
 imbalanced-learn==0.14.2
-wandb
-joblib
-shap
-fastapi
-uvicorn
-httpx
+joblib==1.5.3
+shap==0.52.0
+wandb==0.28.0
+fastapi==0.139.0
+pydantic==2.13.4
+uvicorn==0.49.0
+httpx==0.28.1
+pytest==9.1.1
+kaggle==2.2.3

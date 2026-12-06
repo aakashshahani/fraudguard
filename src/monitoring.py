@@ -289,7 +289,6 @@ def _write_doc(a, b, threshold):
     # Which drifters does the DEPLOYED model actually use? (manifest-aware)
     deployed = set(manifest_features())
     sig_in = [d for d in b["psi_significant"] if d["feature"] in deployed]
-    sig_out = [d for d in b["psi_significant"] if d["feature"] not in deployed]
     mod_in = [d for d in b["psi_moderate"] if d["feature"] in deployed]
 
     top_drift = [d for d in b["per_feature"]][:12]

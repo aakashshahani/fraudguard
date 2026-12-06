@@ -19,16 +19,37 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+          cache-dependency-path: requirements.txt
 
-      - name: Install dependencies
+      - name: Install dependencies (pinned)
         run: pip install -r requirements.txt
 
-      - name: Lint (errors + undefined names)
+      - name: Lint
         run: |
-          pip install ruff
-          ruff check --select E9,F63,F7,F82 src tests scripts
+          pip install ruff==0.17.6
+          ruff check src tests scripts conftest.py
 
       - name: Run full test suite
         # All tests run against committed fixtures/small artifacts. Tests that need
-        # the full Kaggle dataset self-skip — CI never requires Kaggle credentials.
+        # the full Kaggle dataset self-skip, so CI never needs Kaggle credentials.
         run: pytest -q
+
+      - name: Audit dependencies for known vulnerabilities
+        run: |
+          pip install pip-audit==2.10.1
+          pip-audit -r requirements.txt -r requirements-serving.txt
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the serving image (no scikit-learn, no pickle)
+        run: docker build -t fraudguard .
+      - name: It scores a transaction
+        run: |
+          docker run -d --name fg -p 8000:8000 fraudguard
+          for i in $(seq 1 30); do curl -fs localhost:8000/health && break; sleep 2; done
+          curl -fs localhost:8000/predict -H 'content-type: application/json' \
+            -d '{"card1": 10000, "TransactionAmt": 100.0, "TransactionDT": 15000000, "D1": 14, "addr1": 315, "ProductCD": "W"}' \
+            | tee /dev/stderr | python3 -c "import json,sys; d=json.load(sys.stdin); assert 0 <= d['fraud_probability'] <= 1"
+          docker exec fg python -c "import importlib.util as u; assert not any(u.find_spec(m) for m in ('sklearn','imblearn','joblib'))"
