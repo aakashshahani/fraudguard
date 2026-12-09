@@ -15,6 +15,11 @@ only for a validation-only secondary comparison and is never saved or reused.
 Run
 ---
     python -m src.evaluation
+
+The test split has already been scored (docs/phase5_results.md holds Part D), so a
+plain run now refuses before touching anything. Re-scoring the test set needs
+``--i-know-this-rescores-test``; any result from such a run is no longer a
+scored-once number.
 """
 
 from __future__ import annotations
@@ -47,6 +52,8 @@ SWEEP_CSV = FIG_DIR / "phase5_threshold_sweep.csv"
 RESULTS_DOC = PROJECT_ROOT / "docs" / "phase5_results.md"
 ADV_REPORT = PROCESSED_DIR / "adversarial_validation_report.json"
 
+PART_D_MARKER = "## Part D"     # present in RESULTS_DOC once the test set has been scored
+RESCORE_FLAG = "--i-know-this-rescores-test"
 PRIMARY_FN_RATIO = 10          # pre-registered 10:1 (protocol §2a)
 SENSITIVITY_RATIOS = [5, 20, 50]
 PHASE4_VAL_PR_AUC_MEAN = 0.5897     # 3-seed mean reported in phase4_results.md
@@ -210,7 +217,22 @@ def part_c(X_tr, y_tr, X_val, y_val, xgb_best: dict) -> dict:
     return {"rf": rf_best, "xgb": xgb_best, "xgb_cheaper": resolved}
 
 
-def part_d(model, prob_val, y_val, threshold: float) -> dict:
+def already_scored_test_split() -> bool:
+    """True once the recorded Phase 5 results contain a Part D (test) section."""
+    return RESULTS_DOC.exists() and PART_D_MARKER in RESULTS_DOC.read_text(encoding="utf-8")
+
+
+def guard_test_rescore(allow_rescore: bool) -> None:
+    """Refuse to score the test split a second time unless explicitly told to."""
+    if already_scored_test_split() and not allow_rescore:
+        raise RuntimeError(
+            f"The test split was already scored (see {RESULTS_DOC.name}, Part D). Scoring it "
+            f"again would break the scored-once protocol; pass {RESCORE_FLAG} if you really "
+            "mean to, and report the result as a re-score.")
+
+
+def part_d(model, prob_val, y_val, threshold: float, *, allow_rescore: bool = False) -> dict:
+    guard_test_rescore(allow_rescore)
     log.info("PART D — FINAL test evaluation (unsealing test, once, read-only)")
     X_test, y_test = _load_test_Xy()
     log.info("  test rows: %s (fraud rate %.3f%%)", f"{len(y_test):,}", y_test.mean() * 100)
@@ -233,7 +255,8 @@ def _residual_adv_auc() -> float | None:
     return None
 
 
-def run() -> dict:
+def run(allow_rescore: bool = False) -> dict:
+    guard_test_rescore(allow_rescore)   # fail before the slow validation parts too
     model = load_winner()
     X_val, y_val = load_Xy("val")
     X_tr, y_tr = load_Xy("train")
@@ -242,7 +265,8 @@ def run() -> dict:
     a_best, _ = part_a(prob_val, y_val)          # test untouched
     b_rows = part_b(prob_val, y_val, a_best)      # test untouched
     c = part_c(X_tr, y_tr, X_val, y_val, a_best)  # test untouched
-    d = part_d(model, prob_val, y_val, a_best["threshold"])  # test unsealed here
+    d = part_d(model, prob_val, y_val, a_best["threshold"],
+               allow_rescore=allow_rescore)  # test unsealed here
 
     _write_doc(a_best, b_rows, c, d)
     log.info("Phase 5 complete.")
@@ -371,4 +395,6 @@ def _write_doc(a, b, c, d):
 
 
 if __name__ == "__main__":
-    run()
+    import sys
+
+    run(allow_rescore=RESCORE_FLAG in sys.argv[1:])
