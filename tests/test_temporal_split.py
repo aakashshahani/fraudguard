@@ -386,12 +386,11 @@ def test_modeling_uses_only_manifest_columns():
         assert banned not in X.columns
 
 
-def test_smote_only_ever_sees_training_data_never_validation():
+def test_imblearn_pipeline_resamples_only_inside_fit():
     """
-    SMOTE must be fit on train rows only and never touch validation. imblearn
-    samplers run only inside .fit() and are bypassed at .predict_proba(); this
-    spies on SMOTE to prove it is called exactly once, with the TRAIN row count,
-    and that scoring val triggers no resampling and leaves val unchanged.
+    Library contract the Phase 4 pipeline relies on: imblearn samplers run only
+    inside .fit() and are bypassed at .predict_proba(). This uses a hand-built
+    pipeline; tests/test_guards.py checks SMOTE inside the real build_model.
     """
     from imblearn.over_sampling import SMOTE
     from imblearn.pipeline import Pipeline as ImbPipeline

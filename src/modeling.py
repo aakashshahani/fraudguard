@@ -142,7 +142,7 @@ def evaluate(y: np.ndarray, prob: np.ndarray) -> dict:
     n_neg = int(len(y) - n_pos)
 
     # cost metric: min_t [10*FN(t) + FP(t)] / N  (protocol §2a)
-    fpr, tpr, thr = roc_curve(y, prob)
+    fpr, tpr, thr = roc_curve(y, prob, drop_intermediate=False)  # keep every threshold
     fn = n_pos * (1 - tpr)
     fp = n_neg * fpr
     cost = (COST_FN * fn + COST_FP * fp) / len(y)

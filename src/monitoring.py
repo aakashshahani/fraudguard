@@ -180,7 +180,11 @@ def part_a_shap(model, X_val, y_val, threshold: float) -> dict:
 # Part B — drift
 # --------------------------------------------------------------------------- #
 def compute_psi(expected: pd.Series, actual: pd.Series, bins: int = 10, eps: float = 1e-6) -> float:
-    """PSI(expected=val, actual=test). NaN forms its own bin so missingness drift counts."""
+    """
+    PSI(expected=val, actual=test). NaN forms its own bin so missingness drift counts.
+    For low-cardinality features, values never seen in ``expected`` share an "other"
+    bin, so a brand-new category counts as drift instead of being dropped.
+    """
     e, a = pd.Series(np.asarray(expected)), pd.Series(np.asarray(actual))
     e_nonan = e.dropna()
     if e_nonan.nunique() == 0:
@@ -189,7 +193,9 @@ def compute_psi(expected: pd.Series, actual: pd.Series, bins: int = 10, eps: flo
         keys = sorted(e_nonan.unique())
 
         def props(s):
-            c = [float((s == k).sum()) for k in keys] + [float(s.isna().sum())]
+            known = s.isin(keys)
+            c = [float((s == k).sum()) for k in keys]
+            c += [float((~known & s.notna()).sum()), float(s.isna().sum())]
             return np.array(c) / len(s)
     else:
         edges = np.unique(np.quantile(e_nonan, np.linspace(0, 1, bins + 1)))
