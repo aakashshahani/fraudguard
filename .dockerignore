@@ -1,0 +1,29 @@
+# Keep the build context small and free of data. The image copies only what the
+# Dockerfile names: requirements-serving.txt, src/, four models/ files,
+# data/processed/feature_manifest.json and tests/fixtures/feature_store_snapshot.json.
+.git
+.github
+.claude
+.venv
+venv
+wandb
+notebooks
+reports
+site
+docs
+assets
+scripts
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.ruff_cache
+kaggle.json
+.kaggle
+*.csv
+*.zip
+data/raw
+data/processed/*
+!data/processed/feature_manifest.json
+models/phase4_winner.joblib
+tests/*.py
+tests/fixtures/serving_fixture.json

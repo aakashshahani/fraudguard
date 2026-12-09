@@ -5,9 +5,17 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       PYTHONPATH: ${{ github.workspace }}
       FRAUDGUARD_STORE: snapshot        # tests use the committed snapshot store
@@ -34,6 +42,16 @@ jobs:
         # the full Kaggle dataset self-skip, so CI never needs Kaggle credentials.
         run: pytest -q
 
+  audit:
+    # separate, so a newly published advisory shows up without blocking unrelated changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Audit dependencies for known vulnerabilities
         run: |
           pip install pip-audit==2.10.1
@@ -41,6 +59,7 @@ jobs:
 
   image:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Build the serving image (no scikit-learn, no pickle)
