@@ -163,7 +163,7 @@ _ENGINEERED = ("has_identity", "v_missing_count", "TransactionAmt_log1p", "uid_p
 
 def _int_str(x) -> str:
     """uid_features._as_int_str for one value: round half to even, NaN -> token."""
-    return MISSING_TOKEN if math.isnan(x) else str(int(np.round(x)))
+    return MISSING_TOKEN if not math.isfinite(x) else str(int(np.round(x)))
 
 
 class FastAssembler:
@@ -193,8 +193,10 @@ class FastAssembler:
             return str(x)
         try:
             f = float(x)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             f = math.nan
+        if not math.isfinite(f):
+            f = math.nan                      # the API rejects these; never crash here
         dt = self._dtype[c]
         if dt.kind in "iu":
             info = np.iinfo(dt)
