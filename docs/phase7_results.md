@@ -24,14 +24,17 @@ threshold. Response: `{fraud_probability, decision, threshold, uid_known}`.
 
 ## Part C — Training/serving skew guardrail (the critical test)
 
-10 real test-split transactions are committed as a fixture (raw fields **and** their
+10 synthetic transactions are committed as a fixture (raw fields **and** their
 precomputed offline feature vectors). `test_serving_assembly_matches_offline_features_no_skew`
 feeds each transaction's raw fields through the live serving assembly and asserts the
 result equals the offline `features.parquet` vector **column-for-column (all 438)**.
 This is the direct catch for training/serving skew — a wrong encoder, a mis-filled
 sentinel, or a column-order slip fails it loudly. It runs in CI on the committed
-fixtures without the full Kaggle dataset (the fixture itself holds these 10 sampled
-transactions).
+fixtures with **no Kaggle data**: `scripts/build_serving_artifacts.py` draws each field
+independently from training-split values, jitters the amount, gives each transaction a
+short synthetic history, and computes the expected vector with the offline Phase 2 / 2.5
+functions. (Earlier commits used 10 real test-split rows here; they were replaced, and the
+git history was not rewritten.)
 
 > Design note: the fixtures are chosen with **distinct `card1` and `uid`** so each
 > key's snapshot holds that row's own point-in-time aggregate state. This models a
