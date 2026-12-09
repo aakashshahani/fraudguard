@@ -108,7 +108,10 @@ def merge_transaction_identity(
     gap is a real, informative signal, not a data-quality bug, so we do
     NOT drop those rows.
     """
-    merged = transactions.merge(identity, on="TransactionID", how="left")
+    # many_to_one: a duplicated identity key would silently duplicate transactions
+    merged = transactions.merge(identity, on="TransactionID", how="left",
+                                validate="many_to_one")
+    assert len(merged) == len(transactions), "the identity join changed the row count"
 
     matched = identity["TransactionID"].isin(transactions["TransactionID"]).sum()
     coverage = matched / len(transactions)

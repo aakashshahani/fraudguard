@@ -49,7 +49,6 @@ ADV_REPORT = PROCESSED_DIR / "adversarial_validation_report.json"
 
 PRIMARY_FN_RATIO = 10          # pre-registered 10:1 (protocol §2a)
 SENSITIVITY_RATIOS = [5, 20, 50]
-PHASE4_VAL_PR_AUC_SEED42 = 0.5937   # winner artifact is seed 42
 PHASE4_VAL_PR_AUC_MEAN = 0.5897     # 3-seed mean reported in phase4_results.md
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-7s | %(message)s",
@@ -211,7 +210,7 @@ def part_c(X_tr, y_tr, X_val, y_val, xgb_best: dict) -> dict:
     return {"rf": rf_best, "xgb": xgb_best, "xgb_cheaper": resolved}
 
 
-def part_d(model, X_val, prob_val, y_val, threshold: float) -> dict:
+def part_d(model, prob_val, y_val, threshold: float) -> dict:
     log.info("PART D — FINAL test evaluation (unsealing test, once, read-only)")
     X_test, y_test = _load_test_Xy()
     log.info("  test rows: %s (fraud rate %.3f%%)", f"{len(y_test):,}", y_test.mean() * 100)
@@ -243,7 +242,7 @@ def run() -> dict:
     a_best, _ = part_a(prob_val, y_val)          # test untouched
     b_rows = part_b(prob_val, y_val, a_best)      # test untouched
     c = part_c(X_tr, y_tr, X_val, y_val, a_best)  # test untouched
-    d = part_d(model, X_val, prob_val, y_val, a_best["threshold"])  # test unsealed here
+    d = part_d(model, prob_val, y_val, a_best["threshold"])  # test unsealed here
 
     _write_doc(a_best, b_rows, c, d)
     log.info("Phase 5 complete.")
@@ -335,7 +334,8 @@ def _write_doc(a, b, c, d):
          f"({a['cost']:.4f} vs RF {c['rf']['cost']:.4f}). "
          + ("**Boundary of what was actually checked:** the RF here is RF+*balanced* (its "
             "exact Stage-1 config), not RF+none. Since `none` beat `balanced` substantially "
-            "for XGBoost (0.5897 vs 0.5446 val PR-AUC in Phase 4), RF+none might likewise "
+            "for XGBoost (0.5897 vs 0.5446 val PR-AUC in the frozen Phase 4 run), RF+none "
+            "might likewise "
             "improve on RF+balanced — which was **not** tested. So the precise claim is "
             "'XGBoost+none beats the RF configuration we tested', **not** 'RF is closed "
             "out'; a fully symmetric best-vs-best comparison remains technically open. A "
