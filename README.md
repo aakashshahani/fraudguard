@@ -16,7 +16,7 @@ This uses the real IEEE-CIS competition data, not the toy `creditcard.csv`. It r
 
 ## In plain English
 
-When you pay by card, the bank has a few milliseconds to decide whether the payment is really you. FraudGuard is the model behind that decision, trained on 590,540 real card payments that a payments company released for a competition. It scores each payment with a probability of fraud, and a cut-off turns that into "allow" or "block". Most of the work is about not fooling yourself: a fraud model can look brilliant in testing by accidentally learning from the future, then fail the day it goes live. Every step here is built and tested so that can't happen, and the final score was measured once, on a month the model had never seen.
+When you pay by card, the bank has a few milliseconds to decide whether the payment is really you. FraudGuard is the model behind that decision, trained on 590,540 real card payments that a payments company released for a competition. It gives each payment a fraud score, and a cut-off turns that into "allow" or "block". Most of the work is about not fooling yourself: a fraud model can look brilliant in testing by accidentally learning from the future, then fail the day it goes live. Every step here is built and tested so that can't happen, and the final score was measured once, on a month the model had never seen.
 
 Two ideas run through the whole project. The first is leakage discipline: a fraud model that peeks at the future looks great offline and fails in production, so every phase is built to prevent that and is backed by a test that fails loudly if the discipline is ever broken. The second: the evaluation protocol was committed before any model was trained, the test set was scored exactly once, and results are written up as they are, including a hypothesis that turned out wrong.
 
@@ -26,14 +26,15 @@ Two ideas run through the whole project. The first is leakage discipline: a frau
 |--------|-------|
 | Test PR-AUC (sealed hold-out, scored once) | **0.527** |
 | Guessing at the fraud rate (a random classifier's PR-AUC on test) | 0.035 |
-| Best Phase 4 baseline family, logistic regression (validation) | 0.362 |
+| Logistic regression baseline (validation) | 0.362 |
+| Random forest, strongest non-winning family (validation) | 0.541 |
 | Validation PR-AUC (used for model selection) | 0.594 |
 | Operating point at the chosen threshold | precision 0.39, recall 0.66 |
 | Features kept after adversarial validation | 438 |
-| Automated guardrail tests, green in CI without the dataset | 29 |
-| Serving latency, one request at a time | p50 2.3 ms, p99 3.4 ms |
+| Automated tests run in CI without the dataset (3 more need the data) | 47 |
+| Serving latency, in-process handler, one request at a time | p50 2.3 ms, p99 3.4 ms |
 
-PR-AUC (area under the precision-recall curve) is the right primary metric here because at a 3.5% fraud rate, ROC-AUC is inflated by the large legitimate class. The test score is about 15 times the fraud rate, which is what a model that ranked payments at random would score, even after taking a real hit from temporal drift, which is discussed below. (An earlier version of this table compared against an uncited "published paper baseline" of 0.469; I couldn't trace the number to a source, and a paper using a different split wouldn't be a fair comparison anyway, so it's gone.)
+PR-AUC (area under the precision-recall curve) is the right primary metric here because at a 3.5% fraud rate, ROC-AUC is inflated by the large legitimate class. The test score is about 15 times what a model ranking payments at random would score (0.035), even after the drop from drift discussed below. There are no confidence intervals here: the ± figures in the Phase 4 results are the spread over three training seeds, which is model variance only, not sampling uncertainty. I also haven't broken the score down by new versus returning cards, so it says nothing separate about cards with no history. (An earlier version of this table compared against an uncited "published paper baseline" of 0.469; I couldn't trace the number to a source, and a paper using a different split wouldn't be a fair comparison anyway, so it's gone.)
 
 <p align="center">
   <img src="assets/class_imbalance.png" alt="Class imbalance: 3.5% of transactions are fraud" width="68%">
@@ -138,7 +139,7 @@ Two points about the results. First, `TransactionDay` is a coarse copy of the ti
 
 The evaluation protocol was written and committed before any model was trained (`docs/phase4_evaluation_protocol.md`). It fixes the primary metric (validation PR-AUC), the comparison design (Logistic Regression, then Random Forest, then XGBoost, each averaged over three seeds), the imbalance-handling bake-off that runs only on the winning family, and the exact tie-break rules.
 
-XGBoost won the family stage. In the bake-off, no imbalance handling beat the plain baseline on PR-AUC, because PR-AUC measures ranking quality across all thresholds while class weights and SMOTE mainly shift the operating point. Their benefit shows up at a chosen threshold, which is Phase 5's job. A pre-registered prediction, that class weights would match or beat SMOTE, was tested and reported as refuted (SMOTE out-ranked the class-weight arm, though no handling beat both). Reporting a refuted prediction as-is is the entire point of pre-registering it.
+XGBoost won the family stage. In the bake-off, no imbalance handling beat the plain baseline on PR-AUC, because PR-AUC measures ranking quality across all thresholds while class weights and SMOTE mainly shift the operating point. Their benefit shows up at a chosen threshold, which is Phase 5's job. A pre-registered prediction, that class weights would match or beat SMOTE, came out refuted as run (SMOTE out-ranked the class-weight arm, though no handling beat both). That comparison has a flaw I found later: the SMOTE arms ran on median-imputed data, because SMOTE needs complete rows, while the no-handling and class-weight arms kept their missing values. So imputation changed along with the technique. The ranking is still a fair comparison of the four pipelines as run, and no handling is the one deployed, but it doesn't isolate the effect of SMOTE. Reporting a refuted prediction as-is is the point of pre-registering it.
 
 ### P5. Threshold and final evaluation
 
@@ -160,11 +161,11 @@ SHAP on the validation set shows the model draws about 95% of its importance fro
 
 ### P7. Serving
 
-The FastAPI `/predict` service rebuilds the feature vector at request time using the persisted Phase 2 encoders, the same missingness and sentinel logic, and an in-memory feature store keyed by card and client. Unknown cards or clients fall back to the same insufficient-history sentinel rather than crashing or silently returning zero.
+The FastAPI `/predict` service rebuilds the feature vector at request time using the persisted Phase 2 encoders, the same missingness and sentinel logic, and an in-memory feature store keyed by card and client. Unknown cards or clients fall back to the same insufficient-history sentinel rather than crashing or silently returning zero. History is a snapshot: the store holds each card's and client's state as of the end of the data, and `/predict` reads that state whatever `TransactionDT` the request carries; `/health` says which store is loaded. Requests with unknown fields, text in numeric fields, or NaN/Infinity get a 422. `fraud_probability` is the model's score: it ranks payments well, but it isn't calibrated, so 0.2 doesn't mean a 20% chance.
 
-The load-bearing test feeds ten real transactions through the live pipeline and asserts that the assembled feature vector matches the offline `features.parquet` vector column for column across all 438 features. This is the direct catch for training-serving skew, where the online and offline feature computations quietly diverge. It runs in CI on committed fixtures with no dataset required.
+The load-bearing test feeds ten transactions sampled from the test month through the live pipeline and asserts that the assembled feature vector matches the offline `features.parquet` vector column for column across all 438 features. This is the direct catch for training-serving skew, where the online and offline feature computations quietly diverge. It runs in CI on committed fixtures with no dataset required.
 
-There are two assemblers. `FeatureAssembler` mirrors Phase 2's pandas code line for line, so it is the one the skew test checks against the offline features. `FastAssembler` builds the same vector straight into a numpy row and is what the API uses; a test requires the two to agree bit for bit on the fixtures and on awkward variants of them, and `scripts/check_fast_assembler.py` found zero mismatches over 15,000 real transactions. The model is served from XGBoost's own JSON format with one thread, which scores exactly like the pickled Phase 4 pipeline (tested) but needs no pickle and no scikit-learn, so the serving image ships without the training stack.
+There are two assemblers. `FeatureAssembler` mirrors Phase 2's pandas code line for line, so it is the one the skew test checks against the offline features. `FastAssembler` builds the same vector straight into a numpy row and is what the API uses; a test requires the two to agree bit for bit on the fixtures and on awkward variants of them, and `scripts/check_fast_assembler.py` found zero mismatches on the feature vectors of 5,000 real transactions plus two edge-case variants of each (15,000 vectors). The model is served from XGBoost's own JSON format with one thread, which scores exactly like the pickled Phase 4 pipeline (tested) but needs no pickle and no scikit-learn, so the serving image ships without the training stack.
 
 ## Running it
 
@@ -183,7 +184,7 @@ python -m src.modeling              # P4   model bake-off (W&B offline)
 python -m src.evaluation            # P5   threshold and final test evaluation
 python -m src.monitoring            # P6   SHAP and drift
 pytest -q                           # all guardrail tests
-python scripts/check_fast_assembler.py   # fast vs reference assembler on 15,000 real rows
+python scripts/check_fast_assembler.py   # fast vs reference assembler, 5,000 real rows x 3 variants
 python scripts/benchmark_latency.py      # serving latency
 python scripts/export_site_data.py       # aggregates for the site
 ```
@@ -218,9 +219,9 @@ You need `train_transaction.csv` and `train_identity.csv`. Credentials and data 
 
 ## Serving latency
 
-Measured one request at a time through the API, which is the number that matters for a checkout budget: **p50 2.3 ms, p99 3.4 ms**, about 430 requests a second on one worker (`scripts/benchmark_latency.py`). Building the feature row takes about 0.5 ms and scoring it about 0.35 ms.
+Measured in-process, one request at a time through the API handler (the 10 fixture rows, cached, on a laptop whose hardware I didn't record), which is the number that matters for a checkout budget, though it leaves out the network: **p50 2.3 ms, p99 3.4 ms**, about 430 requests a second on one worker (`scripts/benchmark_latency.py`). Building the feature row takes about 0.5 ms and scoring it about 0.35 ms.
 
-It took two rounds. The first version measured p50 343 ms, almost all of it pandas assembling a single 433-column row; vectorizing the typing and encoding brought it to about 64 ms (`docs/phase7_results.md`). The benchmark's breakdown then showed the rest split evenly: 34 ms of pandas overhead and 28 ms in the model. The model's 28 ms was the pickled pipeline's `XGBClassifier` running `predict_proba` on one row with `n_jobs=-1`, spinning up a thread pool for a single prediction. The fix was the fast assembler and the native booster with one thread, both proven to give identical outputs. A high-concurrency in-process benchmark would only measure Python GIL contention, so throughput is scaled instead with more uvicorn workers and replicas.
+It took two rounds. The first version measured p50 343 ms, almost all of it pandas assembling a one-row frame of the 433 raw fields that the 438 model inputs are built from; vectorizing the typing and encoding brought it to about 64 ms (66 ms in the Phase 7 run in `docs/phase7_results.md`, 64 ms in the benchmark run just before the next fix). The benchmark's breakdown then showed the rest split evenly: 34 ms of pandas overhead and 28 ms in the model. The model's 28 ms was the pickled pipeline's `XGBClassifier` running `predict_proba` on one row with `n_jobs=-1`, spinning up a thread pool for a single prediction. The fix was the fast assembler and the native booster with one thread, tested to give identical feature vectors and identical scores. Overall that is 343 ms to 2.3 ms from the first version, and 64 ms to 2.3 ms from the second. A high-concurrency in-process benchmark would only measure Python GIL contention, so throughput is scaled instead with more uvicorn workers and replicas.
 
 ## Scaling and next steps
 
@@ -232,7 +233,7 @@ Planned next: a real-time feature store, a dead-letter path for malformed reques
 
 ## Testing and CI
 
-29 tests run in CI without the dataset: the temporal split can't leak (and a shuffled split is proven to fail the check), encoders are fit on training only, history features never see the current or a later row, the adversarial-validation manifest is frozen, Phase 4 never reads test rows, the drift monitor never touches labels, the serving vector matches the offline features, the fast assembler matches the reference, the served booster matches the pickled pipeline, serving imports none of the training modules, and the API rejects malformed requests with a 422. CI also runs ruff, audits both requirement files with pip-audit, and builds the serving image, scores a payment through it and checks scikit-learn isn't installed. Everything is pinned to the versions that produced the committed results.
+47 tests run in CI without the dataset, and 3 more need the data: the temporal split can't leak (and a shuffled split is proven to fail the check), encoders are fit on training only, history features never see the current or a later row, the adversarial-validation manifest is frozen, Phase 4 never reads test rows, the drift monitor never touches labels, the serving vector matches the offline features, the fast assembler matches the reference, the served booster matches the pickled pipeline, serving imports none of the training modules, the cost sweep handles tied scores, the drift metrics behave on known cases, and the API rejects malformed requests (missing or unknown fields, text in numbers, NaN/Infinity) with a 422. CI also runs ruff, audits both requirement files with pip-audit, and builds the serving image, scores a payment through it and checks scikit-learn isn't installed. Everything is pinned to the versions that produced the committed results.
 
 ## Things that went wrong
 

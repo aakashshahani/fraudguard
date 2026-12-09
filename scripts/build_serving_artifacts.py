@@ -2,7 +2,8 @@
 Generate the small, committed serving artifacts + the CI skew-test fixture.
 
 Runs locally (needs the full engineered data once); its outputs are tiny and are
-committed so serving + the Part C consistency test run in CI with NO Kaggle data:
+committed so serving + the Part C consistency test run in CI without the full Kaggle
+dataset (the fixture itself holds 10 sampled test-split transactions):
 
   models/phase2_encoders.json         persisted frequency/label maps (Phase 2, verbatim)
   models/serving_raw_schema.json      merged-frame dtypes (for exact string-key encoding)

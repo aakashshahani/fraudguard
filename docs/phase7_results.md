@@ -30,7 +30,8 @@ feeds each transaction's raw fields through the live serving assembly and assert
 result equals the offline `features.parquet` vector **column-for-column (all 438)**.
 This is the direct catch for training/serving skew — a wrong encoder, a mis-filled
 sentinel, or a column-order slip fails it loudly. It runs in CI on the committed
-fixtures with **no Kaggle data**.
+fixtures without the full Kaggle dataset (the fixture itself holds these 10 sampled
+transactions).
 
 > Design note: the fixtures are chosen with **distinct `card1` and `uid`** so each
 > key's snapshot holds that row's own point-in-time aggregate state. This models a
@@ -81,16 +82,31 @@ inside the budget. The Part C skew test still passes column-for-column, so the
 speed-up changed no feature value. (It landed above the <10 ms assemble target
 because the remaining frame work is still pandas; a pure-numpy vector would be
 the next step if the budget tightens.)
-Plot + raw numbers: `reports/figures/phase7_latency.{png,json}`.
+Plot + raw numbers for the first two builds: `reports/figures/phase7_latency.png`.
+
+**Second follow-up (shipped, later):** a numpy assembler (`FastAssembler`) and the
+native XGBoost booster loaded from JSON with one thread. The current
+`reports/figures/phase7_latency.json` holds this run: p50 **2.28 ms**, p99 **3.35 ms**,
+assemble p50 0.48 ms, model p50 0.35 ms, ~426 rps on one worker. Its `reference_*`
+fields (assemble 33.77 ms, pipeline 28.24 ms) re-measure the previous path in the same
+run. The README quotes about 64 ms for the second build: that is the end-to-end p50 of
+the benchmark run just before this rewrite (p99 144 ms); the 66 ms in the table above
+is the earlier Phase 7 run of the same build. All figures are in-process (the FastAPI
+handler called sequentially with the 10 cached fixture rows) on a laptop whose
+hardware was not recorded.
+
+*Why 433 and 438:* the raw request has 433 fields (`models/serving_raw_schema.json`);
+the model's 438 inputs (`feature_manifest.json`) are assembled from them.
 
 ## Part E — Docker + CI
 
 - **`Dockerfile`** — single lean serving image (`requirements-serving.txt`; no
   shap/wandb/matplotlib), runs standalone from the committed snapshot store.
-- **`.github/workflows/ci.yml`** — installs deps, lints (ruff, error + undefined-name
-  rules), and runs the **full pytest suite**. Every test runs against committed
-  fixtures / small artifacts; tests needing the full Kaggle dataset self-skip, so CI
-  never requires Kaggle credentials.
+- **`.github/workflows/ci.yml`** — installs pinned deps, lints with ruff's full
+  configured rule set (`ruff.toml`), runs the **full pytest suite**, audits both
+  requirement files with pip-audit, and builds and smoke-tests the serving image.
+  47 tests run against committed fixtures / small artifacts; 3 tests need the full
+  Kaggle dataset and self-skip in CI, so CI never requires Kaggle credentials.
 - **`LICENSE`** — MIT.
 
 ## Leakage / read-only summary

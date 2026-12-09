@@ -150,14 +150,15 @@
       <p>
         The service rebuilds the model's 438 inputs from a raw payment, using the same encoders as
         training, and a test checks the result against the offline features column by column. The
-        first version took <strong>64 ms</strong>; building the row in numpy instead of pandas and
-        calling the booster directly brought it to <strong data-p50>2.3 ms</strong>, with
-        identical outputs on 15,000 real payments.
+        first version took 343 ms, and after the first round of fixes it took
+        <strong>64 ms</strong>; building the row in numpy instead of pandas and calling the
+        booster directly brought it to <strong data-p50>2.3 ms</strong>, with identical feature
+        vectors on 5,000 real payments plus two edge-case variants of each.
       </p>
     </div>
     <figure class="chart">
       <svg id="latency" role="img" aria-label="Median and 99th percentile latency, before and after"></svg>
-      <figcaption>One request at a time, through the API, on a laptop.</figcaption>
+      <figcaption>One request at a time, in-process through the API handler, on a laptop. &ldquo;Before&rdquo; is the second build.</figcaption>
     </figure>
   </section>
 

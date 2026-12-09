@@ -4,7 +4,7 @@ Executed per `docs/phase4_evaluation_protocol.md` (pre-registered). Primary metr
 
 **Imbalance handling in Stage 1** was uniform class-balancing: `class_weight='balanced'` for logreg/RF and the arithmetically-equivalent `scale_pos_weight = n_neg/n_pos = 27.43` for XGBoost (same pos:neg ratio, per protocol §3).
 
-**Preprocessing note (forced detail, not in the protocol):** logistic regression imputes (median) + standardizes. Trees use native NaN handling in Stage 1. In Stage 2, because plain SMOTE requires complete data, **all four arms share identical median imputation** so the imbalance technique is the only variable — keeping the pre-registered SMOTE test clean. This reuses the protocol's pre-registered median imputation.
+**Preprocessing note (forced detail, not in the protocol):** logistic regression imputes (median) + standardizes. Trees use native NaN handling in Stage 1. In Stage 2 the `none` and `classweight` arms ran on native NaN; the `smote` and `both` arms ran on median-imputed data (SMOTE requires complete data). Imputation is therefore confounded with the SMOTE arms. The Stage-2 ranking is a valid comparison of the four pipelines as run (and `none` is the deployed one) but does not isolate the effect of the imbalance technique.
 
 ## Stage 1 — Model-family progression
 
@@ -39,9 +39,9 @@ PR-AUC is **threshold-independent** — it scores ranking quality across all thr
 
 ## Pre-registered SMOTE hypothesis
 
-REFUTED. SMOTE-based handling beat class weights: class weights PR-AUC 0.5446 vs SMOTE 0.5752 vs both 0.5335. The pre-registered prediction did not hold — a surprising result worth investigating, not explaining away.
+REFUTED as run, with the confound above: the SMOTE arms out-ranked the class-weight arm, but they also differed in imputation. Class weights PR-AUC 0.5446 vs SMOTE 0.5752 vs both 0.5335. The pre-registered prediction did not hold — a surprising result worth investigating, not explaining away.
 
-> Framing caveat: "REFUTED" means the *specific* prediction (class weights ≥ SMOTE) did not hold — SMOTE out-ranked the class-weight arm. It does **not** mean SMOTE "won": no-handling out-ranked SMOTE, and weights+SMOTE combined was worst. Stacking two score-distorting techniques hurt most.
+> Framing caveat: "REFUTED" means the *specific* prediction (class weights ≥ SMOTE) did not hold — SMOTE out-ranked the class-weight arm. It does **not** mean SMOTE "won": no-handling out-ranked SMOTE, and weights+SMOTE combined was worst. Because the SMOTE arms were also imputed, none of these orderings is a clean test of the technique alone.
 
 ## Winning model artifact
 

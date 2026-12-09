@@ -188,8 +188,9 @@ def build_model(family: str, seed: int, *, class_weight: bool, smote: bool,
 
     logreg always imputes+scales (linear model needs it); trees use native NaN
     handling UNLESS SMOTE is present (SMOTE needs complete data), in which case
-    they impute — applied uniformly across the Stage-2 arms so the imbalance
-    technique is the only variable.
+    they impute. So in Stage 2 the `none`/`classweight` arms run on native NaN and
+    the `smote`/`both` arms on median-imputed data: imputation is confounded with
+    the SMOTE arms, and the comparison does not isolate the imbalance technique.
     """
     cw = "balanced" if class_weight else None
 
@@ -383,7 +384,8 @@ def _smote_hypothesis(stage2: list[dict]) -> dict:
         )
     else:
         statement = (
-            f"REFUTED. SMOTE-based handling beat class weights: class weights PR-AUC "
+            f"REFUTED as run, with the confound above: the SMOTE arms out-ranked the "
+            f"class-weight arm, but they also differed in imputation. Class weights PR-AUC "
             f"{cw:.4f} vs SMOTE {sm:.4f} vs both {both:.4f}. The pre-registered "
             f"prediction did not hold — a surprising result worth investigating, not "
             f"explaining away."
@@ -436,10 +438,11 @@ def _write_results_doc(stage1, stage2, wf, s1tb, wc, s2tb, smote, spw):
         "",
         "**Preprocessing note (forced detail, not in the protocol):** logistic "
         "regression imputes (median) + standardizes. Trees use native NaN handling in "
-        "Stage 1. In Stage 2, because plain SMOTE requires complete data, **all four "
-        "arms share identical median imputation** so the imbalance technique is the only "
-        "variable — keeping the pre-registered SMOTE test clean. This reuses the "
-        "protocol's pre-registered median imputation.",
+        "Stage 1. In Stage 2 the `none` and `classweight` arms ran on native NaN; the "
+        "`smote` and `both` arms ran on median-imputed data (SMOTE requires complete "
+        "data). Imputation is therefore confounded with the SMOTE arms. The Stage-2 "
+        "ranking is a valid comparison of the four pipelines as run (and `none` is the "
+        "deployed one) but does not isolate the effect of the imbalance technique.",
         "",
         "## Stage 1 — Model-family progression",
         "",
@@ -486,7 +489,8 @@ def _write_results_doc(stage1, stage2, wf, s1tb, wc, s2tb, smote, spw):
         "> Framing caveat: \"REFUTED\" means the *specific* prediction (class weights ≥ "
         "SMOTE) did not hold — SMOTE out-ranked the class-weight arm. It does **not** "
         "mean SMOTE \"won\": no-handling out-ranked SMOTE, and weights+SMOTE combined "
-        "was worst. Stacking two score-distorting techniques hurt most.",
+        "was worst. Because the SMOTE arms were also imputed, none of these orderings "
+        "is a clean test of the technique alone.",
         "",
         "## Winning model artifact",
         "",

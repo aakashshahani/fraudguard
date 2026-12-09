@@ -507,7 +507,8 @@ def test_phase6_is_read_only_against_model_threshold_and_manifest():
 # Feed each fixture transaction's RAW fields through the live serving assembly and
 # assert the internally-built feature vector matches the offline precomputed vector
 # column-for-column. This is the direct catch for training/serving skew and runs in
-# CI against the committed fixtures — no Kaggle data required.
+# CI against the committed fixtures (10 sampled transactions); the full dataset is
+# not required.
 # =========================================================================== #
 
 from pathlib import Path  # noqa: E402

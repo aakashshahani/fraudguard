@@ -340,7 +340,8 @@ def _write_doc(a, b, c, d):
             "'XGBoost+none beats the RF configuration we tested', **not** 'RF is closed "
             "out'; a fully symmetric best-vs-best comparison remains technically open. A "
             "reversal is unlikely — XGBoost won Stage 1 on PR-AUC (the pre-registered "
-            "decider) decisively, before this cost tension existed — but that is an "
+            "decider) narrowly but outside one std (0.5446 ± 0.0011 vs RF 0.5406 ± "
+            "0.0020), before this cost tension existed — but that is an "
             "expectation, not a tested result."
             if c["xgb_cheaper"] else
             "RF remains cheaper even here — the divergence is real and worth revisiting.")),
