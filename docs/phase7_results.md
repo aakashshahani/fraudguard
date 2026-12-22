@@ -108,7 +108,7 @@ the model's 438 inputs (`feature_manifest.json`) are assembled from them.
 - **`.github/workflows/ci.yml`** — installs pinned deps, lints with ruff's full
   configured rule set (`ruff.toml`), runs the **full pytest suite**, audits both
   requirement files with pip-audit, and builds and smoke-tests the serving image.
-  56 tests run against committed fixtures / small artifacts; 3 tests need the full
+  65 tests run against committed fixtures / small artifacts; 3 tests need the full
   Kaggle dataset and self-skip in CI, so CI never requires Kaggle credentials.
 - **`LICENSE`** — MIT.
 
