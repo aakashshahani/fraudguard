@@ -12,13 +12,13 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d2433'/%3E%3Crect x='6' y='10' width='20' height='13' rx='2.5' fill='none' stroke='%23e8e2d4' stroke-width='2'/%3E%3Cpath d='M6 15h20' stroke='%23e8e2d4' stroke-width='2'/%3E%3Ccircle cx='23' cy='9' r='4' fill='%23c8402a'/%3E%3C/svg%3E" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Spectral:wght@500;600;700&family=Work+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
 <header class="bar">
   <a class="mark" href="#top"><span class="logo" aria-hidden="true"></span>FraudGuard</a>
-  <nav>
+  <nav aria-label="On this page">
     <a href="#results">Results</a>
     <a href="#time">Time</a>
     <a href="#model">The model</a>
@@ -55,12 +55,13 @@
       </div>
     </div>
 
-    <div class="outcome" aria-live="polite">
+    <div class="outcome">
       <p class="per">Out of every 10,000 payments</p>
       <div class="tiles">
         <div class="tile caught"><span class="n" id="caught">0</span><span class="l">frauds stopped</span></div>
         <div class="tile missed"><span class="n" id="missed">0</span><span class="l">frauds let through</span></div>
         <div class="tile blocked"><span class="n" id="blocked">0</span><span class="l">good customers blocked</span></div>
+        <div class="tile rest"><span class="n" id="rest">0</span><span class="l">good payments approved</span></div>
       </div>
       <p class="ratios">
         <span>Catches <strong id="recall">66%</strong> of fraud</span>
@@ -68,6 +69,11 @@
         <span>Cost <strong id="cost">0.15</strong> per payment</span>
       </p>
     </div>
+
+    <figure class="field">
+      <canvas id="field" role="img" aria-label="Ten thousand payments drawn as squares, coloured by what happens to them at this threshold"></canvas>
+      <figcaption>Each square is one payment out of 10,000, coloured by what the cut-off does to it.</figcaption>
+    </figure>
 
     <figure class="chart cost-chart">
       <svg id="costchart" role="img" aria-label="Expected cost per payment at each threshold, for the chosen cost ratio"></svg>
@@ -164,15 +170,15 @@
 
   <section class="pipeline">
     <h2>How it's built</h2>
-    <ol class="steps">
-      <li><h3>Split by time</h3><p>70/15/15 on timestamp quantiles, so one second can't land on both sides.</p></li>
-      <li><h3>Features</h3><p>Encoders fit on training only; missingness as a signal; a reconstructed client id from card, region and account age.</p></li>
-      <li><h3>Causal history</h3><p>Per-client counts and amount statistics from strictly earlier payments only.</p></li>
-      <li><h3>Drop drifting features</h3><p>Adversarial validation removes any feature that alone tells the periods apart.</p></li>
-      <li><h3>Pre-registered selection</h3><p>Logistic regression, random forest, XGBoost, then imbalance handling, judged by rules fixed in advance.</p></li>
-      <li><h3>Cost-based cut-off</h3><p>The threshold that minimizes 10 × missed fraud + wrongly blocked payments on validation; test scored once.</p></li>
-      <li><h3>Monitor and serve</h3><p>SHAP, drift checks on test inputs (never labels), and a FastAPI service proven free of training/serving skew.</p></li>
-    </ol>
+    <dl class="parts">
+      <div><dt>Split by time</dt><dd>70/15/15 on timestamp quantiles, so one second can't land on both sides.</dd></div>
+      <div><dt>Features</dt><dd>Encoders fit on training only; missingness as a signal; a reconstructed client id from card, region and account age.</dd></div>
+      <div><dt>Causal history</dt><dd>Per-client counts and amount statistics from strictly earlier payments only.</dd></div>
+      <div><dt>Drop drifting features</dt><dd>Adversarial validation removes any feature that alone tells the periods apart.</dd></div>
+      <div><dt>Pre-registered selection</dt><dd>Logistic regression, random forest, XGBoost, then imbalance handling, judged by rules fixed in advance.</dd></div>
+      <div><dt>Cost-based cut-off</dt><dd>The threshold that minimizes 10 × missed fraud + wrongly blocked payments on validation; test scored once.</dd></div>
+      <div><dt>Monitor and serve</dt><dd>SHAP, drift checks on test inputs (never labels), and a FastAPI service proven free of training/serving skew.</dd></div>
+    </dl>
     <p class="links">
       <a href="https://github.com/aakashshahani/fraudguard">Read the code</a>
       <a href="https://github.com/aakashshahani/fraudguard/blob/main/docs/phase4_evaluation_protocol.md">The pre-registered protocol</a>
