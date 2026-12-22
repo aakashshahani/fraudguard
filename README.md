@@ -28,13 +28,14 @@ Two ideas run through the whole project. The first is leakage discipline: a frau
 | Guessing at the fraud rate (a random classifier's PR-AUC on test) | 0.035 |
 | Logistic regression baseline (validation) | 0.362 |
 | Random forest, strongest non-winning family (validation) | 0.541 |
-| Validation PR-AUC (used for model selection) | 0.594 |
+| Validation PR-AUC (used for model selection) | 0.594 (95% interval 0.542 to 0.641) |
+| Validation PR-AUC on clients never seen before / returning clients | 0.609 / 0.587 |
 | Operating point at the chosen threshold | precision 0.39, recall 0.66 |
 | Features kept after adversarial validation | 438 |
-| Automated tests run in CI without the dataset (3 more need the data) | 56 |
+| Automated tests run in CI without the dataset (3 more need the data) | 58 |
 | Serving latency, in-process handler, one request at a time | p50 2.3 ms, p99 3.4 ms |
 
-PR-AUC (area under the precision-recall curve) is the right primary metric here because at a 3.5% fraud rate, ROC-AUC is inflated by the large legitimate class. The test score is about 15 times what a model ranking payments at random would score (0.035), even after the drop from drift discussed below. There are no confidence intervals here: the ± figures in the Phase 4 results are the spread over three training seeds, which is model variance only, not sampling uncertainty. I also haven't broken the score down by new versus returning cards, so it says nothing separate about cards with no history. (An earlier version of this table compared against an uncited "published paper baseline" of 0.469; I couldn't trace the number to a source, and a paper using a different split wouldn't be a fair comparison anyway, so it's gone.)
+PR-AUC (area under the precision-recall curve) is the right primary metric here because at a 3.5% fraud rate, ROC-AUC is inflated by the large legitimate class. The test score is about 15 times what a model ranking payments at random would score (0.035), even after the drop from drift discussed below. The validation score is a little optimistic, because the same split was used to drop features, choose the model and set the threshold. The validation interval comes from resampling whole cards, because frauds on one card come together (`scripts/validation_uncertainty.py`, [details](docs/validation_uncertainty.md)); it is wide, so treat the second decimal with care. The ± figures in the Phase 4 results are something else: the spread over three training seeds. The test score has no interval, because computing one means scoring the sealed test set again. On validation the model does as well on clients with no earlier transaction as on returning ones, so it is not living off card history. (An earlier version of this table compared against an uncited "published paper baseline" of 0.469; I couldn't trace the number to a source, and a paper using a different split wouldn't be a fair comparison anyway, so it's gone.)
 
 <p align="center">
   <img src="assets/class_imbalance.png" alt="Class imbalance: 3.5% of transactions are fraud" width="68%">
@@ -186,6 +187,7 @@ python -m src.monitoring            # P6   SHAP and drift
 pytest -q                           # all guardrail tests
 python scripts/check_fast_assembler.py   # fast vs reference assembler, 5,000 real rows x 3 variants
 python scripts/benchmark_latency.py      # serving latency
+python scripts/validation_uncertainty.py # validation interval, new vs returning clients
 python scripts/export_site_data.py       # aggregates for the site
 ```
 
@@ -233,7 +235,7 @@ Planned next: a real-time feature store, a dead-letter path for malformed reques
 
 ## Testing and CI
 
-56 tests run in CI without the dataset, and 3 more need the data: the temporal split can't leak (and a shuffled split is proven to fail the check), encoders are fit on training only, history features never see the current or a later row, the adversarial-validation manifest is frozen, Phase 4 never reads test rows, the drift monitor never touches labels, the serving vector matches the offline features, the fast assembler matches the reference, the served booster matches the pickled pipeline, serving imports none of the training modules, the cost sweep handles tied scores, the drift metrics behave on known cases, the identity join keeps every transaction, the Stage-1 tie-break follows the protocol, the evaluation script refuses to score the test set twice, and the API rejects malformed requests (missing or unknown fields, text in numbers, NaN/Infinity) with a 422. CI also runs ruff, audits both requirement files with pip-audit, and builds the serving image, scores a payment through it and checks scikit-learn isn't installed. Everything is pinned to the versions that produced the committed results.
+58 tests run in CI without the dataset, and 3 more need the data: the temporal split can't leak (and a shuffled split is proven to fail the check), encoders are fit on training only, history features never see the current or a later row, the adversarial-validation manifest is frozen, Phase 4 never reads test rows, the drift monitor never touches labels, the serving vector matches the offline features, the fast assembler matches the reference, the served booster matches the pickled pipeline, serving imports none of the training modules, the cost sweep handles tied scores, the drift metrics behave on known cases, the identity join keeps every transaction, the Stage-1 tie-break follows the protocol, the evaluation script refuses to score the test set twice, and the API rejects malformed requests (missing or unknown fields, text in numbers, NaN/Infinity) with a 422. CI also runs ruff, audits both requirement files with pip-audit, and builds the serving image, scores a payment through it and checks scikit-learn isn't installed. Everything is pinned to the versions that produced the committed results.
 
 ## Things that went wrong
 
