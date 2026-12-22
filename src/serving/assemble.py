@@ -104,7 +104,8 @@ class FeatureAssembler:
         day = (df["TransactionDT"] // 86_400).astype("int32")
         d1_norm = (df["D1"] - day).astype("float32")
         uid = build_uid(df["card1"], df["addr1"], d1_norm).iloc[0]
-        ustate = self.store.lookup_uid(uid)
+        time = float(df["TransactionDT"].iloc[0])
+        ustate = self.store.lookup_uid(uid, time)
         eng = pd.DataFrame({
             "has_identity": df[self._id_cols].notna().any(axis=1).to_numpy(),
             "v_missing_count": df[self._v_cols].isna().sum(axis=1).astype("int16").to_numpy(),
@@ -112,7 +113,7 @@ class FeatureAssembler:
             "uid_prior_count": np.int64(ustate["uid_prior_count"]),
             "uid_amt_expanding_mean": np.float32(ustate["uid_amt_expanding_mean"]),
             "uid_amt_expanding_std": np.float32(ustate["uid_amt_expanding_std"]),
-            "card1_prior_count": np.int64(self.store.lookup_card1(df["card1"].iloc[0])),
+            "card1_prior_count": np.int64(self.store.lookup_card1(df["card1"].iloc[0], time)),
         })
 
         # 4. categorical encoding (persisted maps — NEVER refit here). Same keys as
@@ -213,13 +214,24 @@ class FastAssembler:
         """_as_cat for one value: the string pandas' astype("string") produces."""
         return MISSING_TOKEN if self._missing(v) else (v if isinstance(v, str) else str(v))
 
-    def vector(self, raw: dict) -> tuple[np.ndarray, str]:
-        t = {c: self._typed(c, raw.get(c)) for c in self._needed}
-
+    @staticmethod
+    def _uid(t: dict) -> str:
         day = np.int32(np.floor_divide(t["TransactionDT"], 86_400))
         d1_norm = np.float32(np.float64(t["D1"]) - day)
-        uid = f"{_int_str(t['card1'])}_{_int_str(t['addr1'])}_{_int_str(d1_norm)}"
-        ustate = self.store.lookup_uid(uid)
+        return f"{_int_str(t['card1'])}_{_int_str(t['addr1'])}_{_int_str(d1_norm)}"
+
+    def record(self, raw: dict) -> bool:
+        """Add a payment to the store under the same keys ``vector`` looks it up by."""
+        keys = ("TransactionDT", "TransactionAmt", "card1", "addr1", "D1")
+        t = {c: self._typed(c, raw.get(c)) for c in keys}
+        return self.store.record(int(raw["TransactionID"]), self._uid(t), t["card1"],
+                                 int(t["TransactionDT"]), float(t["TransactionAmt"]))
+
+    def vector(self, raw: dict) -> tuple[np.ndarray, str]:
+        t = {c: self._typed(c, raw.get(c)) for c in self._needed}
+        uid = self._uid(t)
+        time = float(t["TransactionDT"])
+        ustate = self.store.lookup_uid(uid, time)
         eng = {
             "has_identity": float(any(not self._missing(t[c]) for c in self._id_cols)),
             "v_missing_count": float(sum(math.isnan(t[c]) for c in self._v_cols)),
@@ -227,7 +239,7 @@ class FastAssembler:
             "uid_prior_count": ustate["uid_prior_count"],
             "uid_amt_expanding_mean": np.float32(ustate["uid_amt_expanding_mean"]),
             "uid_amt_expanding_std": np.float32(ustate["uid_amt_expanding_std"]),
-            "card1_prior_count": self.store.lookup_card1(t["card1"]),
+            "card1_prior_count": self.store.lookup_card1(t["card1"], time),
         }
 
         out = np.empty(len(self._plan), dtype=np.float32)

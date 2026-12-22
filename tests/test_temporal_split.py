@@ -632,14 +632,14 @@ def test_feature_store_state_counts_the_latest_transaction_for_new_requests():
         "TransactionAmt": [10.0, 20.0, 5.0],
     })
     store = FeatureStore._build(df)
-    a = store.lookup_uid("a")
+    a = store.lookup_uid("a", 0)
     assert a["uid_prior_count"] == 2
     assert a["uid_amt_expanding_mean"] == pytest.approx(15.0)
     assert a["uid_amt_expanding_std"] == pytest.approx(np.std([10.0, 20.0], ddof=1))
-    b = store.lookup_uid("b")
+    b = store.lookup_uid("b", 0)
     assert b["uid_prior_count"] == 1 and b["uid_amt_expanding_mean"] == pytest.approx(5.0)
     assert b["uid_amt_expanding_std"] == UID_SENTINEL
-    assert store.lookup_card1(1) == 2 and store.lookup_card1(2) == 1
+    assert store.lookup_card1(1, 0) == 2 and store.lookup_card1(2, 0) == 1
 
 
 # =========================================================================== #

@@ -15,9 +15,11 @@ no scikit-learn in the image, and the same probabilities as the joblib pipeline.
 Unknown card1/uid (no history) fall back to the Phase 2.5 insufficient-history
 sentinel via the feature store — never a crash, never a silent zero.
 
-History is a snapshot: the store holds each key's state as of the end of the data it
-was built from, and /predict reads that state whatever TransactionDT the request
-carries. /health reports which store is loaded ("full" or "snapshot").
+POST /transactions adds a payment to its card's and client's history, so the next one is
+scored knowing about it. Scoring never records anything: a payment can be scored twice,
+or scored and then abandoned. History is held in this process's memory. It starts from
+the data the store was built from (/health says which: "full" or "snapshot"), and
+payments recorded since are lost on a restart and not shared between workers.
 
 Requests are validated before scoring: only fields in models/serving_raw_schema.json
 are accepted, numeric fields must be finite numbers (or null), and anything else is a
@@ -151,6 +153,16 @@ class Transaction(BaseModel):
         return self
 
 
+class Payment(Transaction):
+    """A payment that went through, to be counted in later scores."""
+
+    TransactionID: int = Field(..., ge=0, le=2**63 - 1, description="The same id twice counts once")
+
+
+class RecordResponse(BaseModel):
+    recorded: bool = Field(..., description="False = this TransactionID was already in the history")
+
+
 class PredictResponse(BaseModel):
     fraud_probability: float = Field(..., ge=0, le=1, description=(
         "Model score in [0, 1]. It ranks transactions; between about 0.05 and 0.8 it is lower than "
@@ -163,13 +175,19 @@ class PredictResponse(BaseModel):
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "store": STATE.get("store_kind"),
-            "store_uids": len(STATE.get("store", []) or [])}
+            "store_uids": len(STATE.get("store", []) or []),
+            "recorded": STATE["store"].recorded if "store" in STATE else 0}
+
+
+@app.post("/transactions", response_model=RecordResponse)
+def record(payment: Payment) -> RecordResponse:
+    """Add one payment to the history that later scores are based on."""
+    return RecordResponse(recorded=STATE["assembler"].record(payment.model_dump()))
 
 
 @app.post("/predict", response_model=PredictResponse)
 def predict(transaction: Transaction) -> PredictResponse:
-    """Score one transaction. History features come from the loaded store as it was
-    at the end of its data (a snapshot); TransactionDT does not move that point."""
+    """Score one transaction against its card's and client's strictly earlier payments."""
     # Missing TransactionDT/TransactionAmt/card1 used to crash feature assembly
     # with a 500; the model above turns that into a clear 422.
     raw = transaction.model_dump()
@@ -181,5 +199,5 @@ def predict(transaction: Transaction) -> PredictResponse:
         fraud_probability=prob,
         decision=int(prob >= thr),
         threshold=thr,
-        uid_known=STATE["store"].has_uid(uid),
+        uid_known=STATE["store"].has_uid(uid, transaction.TransactionDT),
     )
