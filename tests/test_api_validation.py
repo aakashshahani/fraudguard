@@ -55,6 +55,25 @@ def test_malformed_requests_are_422_not_500(client, body):
     assert r.status_code == 422, (r.status_code, r.text)
 
 
+@pytest.mark.parametrize("score,decision", [(0.0, 0), (-1e-6, 0), (1e-6, 1)],
+                         ids=["zero", "just-below", "just-above"])
+def test_the_decision_uses_the_tuned_threshold(client, monkeypatch, score, decision):
+    """The cost-based cut-off from Phase 5 decides, not a default like 0.5."""
+    from src.artifacts import PHASE5_THRESHOLD_JSON
+    from src.serving import api
+
+    tuned = json.loads(PHASE5_THRESHOLD_JSON.read_text())["threshold"]
+    prob = tuned + score if score else 0.0
+
+    class Fixed:
+        def inplace_predict(self, _):
+            return [prob]
+
+    monkeypatch.setitem(api.STATE, "model", Fixed())
+    r = _post(client, "{" + _BASE + "}").json()
+    assert (r["threshold"], r["decision"]) == (tuned, decision)
+
+
 def test_valid_optional_fields_still_score(client):
     r = _post(client, "{" + _BASE + ', "V12": 1, "V13": null, "P_emaildomain": "gmail.com"}')
     assert r.status_code == 200, r.text
