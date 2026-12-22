@@ -152,7 +152,8 @@ class Transaction(BaseModel):
 
 class PredictResponse(BaseModel):
     fraud_probability: float = Field(..., ge=0, le=1, description=(
-        "Model score in [0, 1]; it ranks transactions but is not a calibrated probability"))
+        "Model score in [0, 1]. It ranks transactions; between about 0.05 and 0.8 it is lower than "
+        "the real share of fraud (docs/calibration.md)"))
     decision: int = Field(..., description="1 = block (fraud), 0 = allow")
     threshold: float
     uid_known: bool = Field(..., description="False = no prior history for this card/uid (sentinel used)")
