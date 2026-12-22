@@ -41,12 +41,14 @@ def _post(client, body: str):
     [
         "{" + _BASE.replace('"D1": 14', '"D1": Infinity') + "}",
         "{" + _BASE + ', "V1": ' + "9" * 400 + "}",
+        "{" + _BASE.replace('"D1": 14', '"D1": 1e300') + "}",
         "{" + _BASE.replace('"TransactionAmt": 100.0', '"TransactionAmt": NaN') + "}",
         "{" + _BASE + ', "adr1": 315}',             # typo of addr1
         "{" + _BASE + ', "V12": "abc"}',
         "{" + _BASE.replace('"card1": 10000', '"card1": -5') + "}",
     ],
-    ids=["infinite-D1", "400-digit-V1", "NaN-amount", "unknown-field", "text-in-V12", "negative-card1"],
+    ids=["infinite-D1", "400-digit-V1", "D1-too-large-for-the-model", "NaN-amount", "unknown-field",
+         "text-in-V12", "negative-card1"],
 )
 def test_malformed_requests_are_422_not_500(client, body):
     r = _post(client, body)

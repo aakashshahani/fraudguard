@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 from contextlib import asynccontextmanager
 from functools import cache
 from pathlib import Path
@@ -51,6 +50,8 @@ from src.serving.assemble import RAW_SCHEMA_JSON, FastAssembler, FeatureAssemble
 from src.serving.feature_store import FeatureStore
 
 FIXTURE_SNAPSHOT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "feature_store_snapshot.json"
+
+MAX_FLOAT32 = 3.4e38  # the model's features are 32-bit: anything larger would reach it as infinity
 
 log = logging.getLogger("fraudguard.api")
 STATE: dict[str, Any] = {}
@@ -125,7 +126,7 @@ def _check_extra(value: Any, dtype: str | None) -> str | None:
         f = float(value)
     except (TypeError, ValueError, OverflowError):
         return "expected a number"
-    return None if math.isfinite(f) else "expected a finite number"
+    return None if abs(f) <= MAX_FLOAT32 else "expected a finite number"  # also refuses NaN
 
 
 class Transaction(BaseModel):
