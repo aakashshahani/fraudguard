@@ -55,7 +55,8 @@ jobs:
       - name: Audit dependencies for known vulnerabilities
         run: |
           pip install pip-audit==2.10.1
-          pip-audit -r requirements.txt -r requirements-serving.txt
+          # A crash in Pillow's ImageMath, with no fixed release yet. Nothing here uses ImageMath.
+          pip-audit -r requirements.txt -r requirements-serving.txt --ignore-vuln CVE-2026-137940
 
   image:
     runs-on: ubuntu-latest
